@@ -164,6 +164,32 @@ impl App {
     }
 }
 
+/// NO_COLOR (https://no-color.org): any value disables TUI colors.
+fn no_color() -> bool {
+    std::env::var_os("NO_COLOR").is_some()
+}
+fn style_fg(c: Color) -> Style {
+    if no_color() {
+        Style::default()
+    } else {
+        Style::default().fg(c)
+    }
+}
+fn style_bg(c: Color) -> Style {
+    if no_color() {
+        Style::default()
+    } else {
+        Style::default().bg(c)
+    }
+}
+fn style_fg_bg(fg: Color, bg: Color) -> Style {
+    if no_color() {
+        Style::default()
+    } else {
+        Style::default().fg(fg).bg(bg)
+    }
+}
+
 fn matches_filter(f: &Finding, needle_lower: &str) -> bool {
     [
         f.algorithm,
@@ -192,13 +218,13 @@ fn pane_block(title: String, focused: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .title(title)
-        .border_style(Style::default().fg(if focused { ACCENT } else { MUTED }))
-        .style(Style::default().bg(PANEL).fg(FG))
+        .border_style(style_fg(if focused { ACCENT } else { MUTED }))
+        .style(style_fg_bg(FG, PANEL))
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
-    frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
+    frame.render_widget(Block::default().style(style_bg(BG)), area);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -227,13 +253,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
                 app.result.files_scanned,
                 s.quantum_readiness_percent
             ),
-            Style::default().fg(FG).bg(BG),
+            style_fg_bg(FG, BG),
         ),
     ]);
-    frame.render_widget(
-        Paragraph::new(header).style(Style::default().bg(BG)),
-        rows[0],
-    );
+    frame.render_widget(Paragraph::new(header).style(style_bg(BG)), rows[0]);
 
     let cols = Layout::default()
         .direction(Direction::Horizontal)
@@ -244,17 +267,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     let bar = if app.filter_mode {
         Line::from(vec![
-            Span::styled(
-                " / ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!("{}▌", app.filter), Style::default().fg(FG)),
+            Span::styled(" / ", style_fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{}▌", app.filter), style_fg(FG)),
             Span::styled(
                 format!(
                     "  {} match(es) · Enter/Esc done · ↑/↓ navigate",
                     app.visible.len()
                 ),
-                Style::default().fg(MUTED),
+                style_fg(MUTED),
             ),
         ])
     } else {
@@ -265,10 +285,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         };
         Line::from(Span::styled(
             format!(" ↑/↓ navigate · / filter · Tab switch pane · q quit{filter_note}"),
-            Style::default().fg(MUTED).bg(BG),
+            style_fg_bg(MUTED, BG),
         ))
     };
-    frame.render_widget(Paragraph::new(bar).style(Style::default().bg(BG)), rows[2]);
+    frame.render_widget(Paragraph::new(bar).style(style_bg(BG)), rows[2]);
 }
 
 fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -289,8 +309,8 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
                         .fg(severity_color(f.severity))
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("{:<22}", f.algorithm), Style::default().fg(FG)),
-                Span::styled(format!("{}:{}", f.file, f.line), Style::default().fg(MUTED)),
+                Span::styled(format!("{:<22}", f.algorithm), style_fg(FG)),
+                Span::styled(format!("{}:{}", f.file, f.line), style_fg(MUTED)),
             ]))
         })
         .collect();
@@ -319,26 +339,26 @@ fn draw_left(frame: &mut Frame, app: &mut App, area: Rect) {
         Some(f) => {
             lines.push(Line::from(Span::styled(
                 format!("- {}:{}  {}", f.file, f.line, f.snippet.trim()),
-                Style::default().fg(RED).bg(RED_BG),
+                style_fg_bg(RED, RED_BG),
             )));
             match &f.suggested_fix {
                 Some(fix) => {
                     for fix_line in fix.lines() {
                         lines.push(Line::from(Span::styled(
                             format!("+ {fix_line}"),
-                            Style::default().fg(GREEN).bg(GREEN_BG),
+                            style_fg_bg(GREEN, GREEN_BG),
                         )));
                     }
                 }
                 None => lines.push(Line::from(Span::styled(
                     "+ no migration needed (post-quantum / strong classical)",
-                    Style::default().fg(GREEN).bg(GREEN_BG),
+                    style_fg_bg(GREEN, GREEN_BG),
                 ))),
             }
         }
         None => lines.push(Line::from(Span::styled(
             "No findings match — clean scan or empty filter.",
-            Style::default().fg(MUTED),
+            style_fg(MUTED),
         ))),
     }
     let diff = Paragraph::new(lines)
@@ -367,10 +387,7 @@ fn draw_right(frame: &mut Frame, app: &App, area: Rect) {
     .iter()
     .map(|sev| {
         Row::new(vec![
-            Span::styled(
-                sev.as_str().to_uppercase(),
-                Style::default().fg(severity_color(*sev)),
-            ),
+            Span::styled(sev.as_str().to_uppercase(), style_fg(severity_color(*sev))),
             Span::raw(
                 s.by_severity
                     .get(sev.as_str())
@@ -389,7 +406,7 @@ fn draw_right(frame: &mut Frame, app: &App, area: Rect) {
         sev_rows,
         [Constraint::Percentage(70), Constraint::Percentage(30)],
     )
-    .header(Row::new(vec!["Severity", "Count"]).style(Style::default().fg(MUTED)))
+    .header(Row::new(vec!["Severity", "Count"]).style(style_fg(MUTED)))
     .block(pane_block(
         format!(" Severity summary — {class_line} "),
         app.focus == Pane::Right,
@@ -415,14 +432,14 @@ fn draw_right(frame: &mut Frame, app: &App, area: Rect) {
             ];
             for (k, v) in meta {
                 lines.push(Line::from(vec![
-                    Span::styled(format!("{k:<15}"), Style::default().fg(MUTED)),
-                    Span::styled(v, Style::default().fg(FG)),
+                    Span::styled(format!("{k:<15}"), style_fg(MUTED)),
+                    Span::styled(v, style_fg(FG)),
                 ]));
             }
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
                 "Migration steps",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                style_fg(ACCENT).add_modifier(Modifier::BOLD),
             )));
             let steps: Vec<String> = match f.classification {
                 Classification::QuantumVulnerable | Classification::Weak => vec![
@@ -437,13 +454,13 @@ fn draw_right(frame: &mut Frame, app: &App, area: Rect) {
                 ],
             };
             for step in steps {
-                lines.push(Line::from(Span::styled(step, Style::default().fg(FG))));
+                lines.push(Line::from(Span::styled(step, style_fg(FG))));
             }
             if !s.migration_priority.is_empty() {
                 lines.push(Line::raw(""));
                 lines.push(Line::from(Span::styled(
                     "Migration priority (severity-weighted)",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    style_fg(ACCENT).add_modifier(Modifier::BOLD),
                 )));
                 for p in s.migration_priority.iter().take(5) {
                     lines.push(Line::from(Span::styled(
@@ -451,14 +468,14 @@ fn draw_right(frame: &mut Frame, app: &App, area: Rect) {
                             "  {:<22} {} finding(s), score {}",
                             p.algorithm, p.findings, p.score
                         ),
-                        Style::default().fg(MUTED),
+                        style_fg(MUTED),
                     )));
                 }
             }
         }
         None => lines.push(Line::from(Span::styled(
             "Nothing selected.",
-            Style::default().fg(MUTED),
+            style_fg(MUTED),
         ))),
     }
     let report = Paragraph::new(lines)

@@ -63,6 +63,9 @@ enum Command {
     /// the left, severity table + migration guide on the right.
     /// Human-only; errors clearly when stdin/stdout is not a TTY.
     Tui(TuiArgs),
+    /// 30-second demo: scan a bundled vulnerable sample (written to a
+    /// temp dir) and print findings + migration snippets. Exit 0.
+    Demo,
 }
 
 #[derive(Debug, clap::Args)]
@@ -447,6 +450,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    if matches!(cli.command, Some(Command::Demo)) {
+        return match demo() {
+            Ok(code) => code,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if let Some(Command::Tui(args)) = cli.command {
         return match tui::run(&args.path, args.include_tests) {
             Ok(()) => ExitCode::SUCCESS,
@@ -467,4 +479,33 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Bundled demo sample: deliberately vulnerable crypto, scanned for real.
+fn demo() -> Result<ExitCode> {
+    let dir = std::env::temp_dir().join(format!("pqc-ast-demo-{}", std::process::id()));
+    fs::create_dir_all(&dir).context("create demo temp dir")?;
+    fs::write(
+        dir.join("app.py"),
+        "import hashlib\nfrom Crypto.PublicKey import RSA\n\nkey = RSA.generate(2048)\ndigest = hashlib.md5(b\"password\").hexdigest()\n",
+    )?;
+    fs::write(
+        dir.join("main.go"),
+        "package main\n\nimport \"crypto/md5\"\n\nvar _ = md5.New\n",
+    )?;
+    println!(
+        "pqc-ast demo — scanning a bundled vulnerable sample in {}",
+        dir.display()
+    );
+    println!("(real scan, same engine as `pqc-ast scan --suggest-fix`)\n");
+    let args = ScanArgs {
+        path: dir.clone(),
+        suggest_fix: true,
+        fail_on: FailOn::Never,
+        ..ScanArgs::default()
+    };
+    let code = run(args);
+    let _ = fs::remove_dir_all(&dir);
+    println!("\nTry it on your code:  pqc-ast scan . --suggest-fix");
+    code
 }
