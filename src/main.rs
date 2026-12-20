@@ -20,6 +20,7 @@ mod rules;
 mod runtime;
 mod scanner;
 mod surfaces;
+mod tui;
 mod zk;
 
 use std::fs;
@@ -56,7 +57,22 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Scan a file or directory tree (default: current directory).
-    Scan(ScanArgs),
+    Scan(Box<ScanArgs>),
+    /// Interactive 2-pane TUI: findings + red/green migration diff on
+    /// the left, severity table + migration guide on the right.
+    /// Human-only; errors clearly when stdin/stdout is not a TTY.
+    Tui(TuiArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct TuiArgs {
+    /// File or directory to scan.
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    /// Also scan test files and test directories (skipped by default).
+    #[arg(long)]
+    include_tests: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -409,9 +425,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(Command::Tui(args)) = cli.command {
+        return match tui::run(&args.path, args.include_tests) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let args = match cli.command {
-        Some(Command::Scan(args)) => args,
-        None => ScanArgs::default(),
+        Some(Command::Scan(args)) => *args,
+        _ => ScanArgs::default(),
     };
     match run(args) {
         Ok(code) => code,

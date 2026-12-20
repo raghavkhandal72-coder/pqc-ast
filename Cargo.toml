@@ -21,6 +21,8 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ratatui = "0.29"
+crossterm = "0.28"
 sha2 = "0.10.9"
 z3 = { version = "0.12", optional = true }
 ark-bn254 = { version = "0.5", optional = true }
