@@ -158,6 +158,7 @@ mod tests {
             filtered_by_diff: 0,
             binary_path: None,
             binary_only_algorithms: Vec::new(),
+            scanned_files: Vec::new(),
         };
         result.summary = summarize(&result.findings);
         assert_eq!(write_baseline(&result, &path).unwrap(), 1);
