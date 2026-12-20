@@ -61,6 +61,16 @@ pub fn render_text(result: &ScanResult) -> String {
         }
     }
 
+    if let Some(binary) = &result.binary_path {
+        let _ = writeln!(out, "\nSource vs binary diff ({binary}):");
+        if result.binary_only_algorithms.is_empty() {
+            let _ = writeln!(out, "  (no binary-only algorithms)");
+        } else {
+            for algo in &result.binary_only_algorithms {
+                let _ = writeln!(out, "  in binary, not in source: {algo}");
+            }
+        }
+    }
     let s = &result.summary;
     let _ = writeln!(
         out,
@@ -201,7 +211,25 @@ pub fn render_markdown(result: &ScanResult) -> String {
             }
         }
     }
+    out.push_str(&render_binary_markdown(result));
     out
+}
+
+pub fn render_binary_markdown(result: &ScanResult) -> String {
+    match &result.binary_path {
+        None => String::new(),
+        Some(binary) => {
+            let mut out = format!("\n## Source vs binary diff\n\nBinary: `{binary}`\n\n");
+            if result.binary_only_algorithms.is_empty() {
+                out.push_str("No binary-only algorithms.\n");
+            } else {
+                for algo in &result.binary_only_algorithms {
+                    let _ = writeln!(out, "- In binary, not in source: **{algo}**");
+                }
+            }
+            out
+        }
+    }
 }
 
 pub fn render_json(result: &ScanResult) -> String {
@@ -214,6 +242,8 @@ pub fn render_json(result: &ScanResult) -> String {
         "suppressedByBaseline": result.suppressed_by_baseline,
         "diffRef": result.diff_ref,
         "filteredByDiff": result.filtered_by_diff,
+        "binaryPath": result.binary_path,
+        "binaryOnlyAlgorithms": result.binary_only_algorithms,
         "summary": result.summary,
         "findings": result.findings,
     });
@@ -443,6 +473,8 @@ mod tests {
             suppressed_by_baseline: 0,
             diff_ref: None,
             filtered_by_diff: 0,
+            binary_path: None,
+            binary_only_algorithms: Vec::new(),
         }
     }
 

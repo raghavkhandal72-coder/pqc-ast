@@ -83,7 +83,7 @@ pub struct Rule {
 }
 
 use Classification::{PostQuantum, QuantumVulnerable, Strong, Weak};
-use Severity::{Critical, High, Info, Medium};
+use Severity::{Critical, High, Info, Low, Medium};
 
 pub const RULES: &[Rule] = &[
     // ---- Quantum-vulnerable (Shor) -------------------------------------
@@ -125,7 +125,7 @@ pub const RULES: &[Rule] = &[
         algorithm: "X25519",
         classification: QuantumVulnerable,
         severity: Medium,
-        patterns: &["x25519", "curve25519"],
+        patterns: &["x25519", "curve25519", "scalarmult"],
         guidance: "X25519 alone is classical-only: combine it with ML-KEM-768 in a hybrid key \
                    exchange (e.g. X25519MLKEM768) so the session stays secure if either holds.",
         primitive: "key-agree",
@@ -404,6 +404,25 @@ pub const RULES: &[Rule] = &[
         oid: None,
     },
 
+    // ---- Migration-risk heuristics (config / buffers / hybrid) ----------
+    Rule { id: "PQC110", algorithm: "Legacy TLS", classification: Weak, severity: High,
+        patterns: &["tlsv1", "tlsv11", "sslv3"], guidance: "Disable TLS 1.0/1.1 and SSLv3; require TLS 1.2+ (prefer 1.3) and plan hybrid X25519+ML-KEM-768 key exchange.",
+        primitive: "protocol", oid: None },
+    Rule { id: "PQC111", algorithm: "Legacy crypto package", classification: Weak, severity: Medium,
+        patterns: &["rustcrypto"], guidance: "Legacy/unmaintained crypto package in lockfile inventory: audit usage and migrate to maintained primitives (e.g. RustCrypto current crates, hashlib, WebCrypto). Presence alone does not prove weak algorithms are used.",
+        primitive: "library", oid: None },
+    Rule { id: "PQC112", algorithm: "PQC buffer overflow risk", classification: Weak, severity: Medium,
+        patterns: &["pqcbufferoverflow"], guidance: "Fixed-size buffer/column is smaller than ML-KEM/ML-DSA artifacts: enlarge or make length-prefixed/dynamic before migrating, and test fragmentation/MTU behaviour.",
+        primitive: "other", oid: None },
+    Rule { id: "PQC113", algorithm: "Hybrid combiner unverified", classification: Weak, severity: Medium,
+        patterns: &["hybriduncombined"], guidance: "Classical and ML-KEM secrets appear in one file but no KDF/combiner call referencing both was found (heuristic): combine via HKDF/X-Wing-style combiner with ciphertext/context binding; never concatenate raw secrets or use them separately.",
+        primitive: "kdf", oid: None },
+    Rule { id: "PQC205", algorithm: "Hybrid combiner", classification: PostQuantum, severity: Info,
+        patterns: &["hybridok"], guidance: "Classical + ML-KEM secrets appear to flow into a KDF/combiner (heuristic dataflow-lite, not a proof): verify domain separation and ciphertext/context binding manually.",
+        primitive: "kdf", oid: None },
+    Rule { id: "PQC114", algorithm: "Classical-only key exchange", classification: QuantumVulnerable, severity: Low,
+        patterns: &["classicalonly"], guidance: "Classical-only key exchange with no ML-KEM in file: harvest-now-decrypt-later / downgrade risk; add hybrid X25519+ML-KEM-768.",
+        primitive: "key-agree", oid: None },
 ];
 
 /// Split a token into lowercase segments: on non-alphanumeric separators,
@@ -500,6 +519,10 @@ pub fn match_token(token: &str) -> Option<&'static Rule> {
         }
     }
     best.map(|(rule, _)| rule)
+}
+
+pub fn rule_by_id(id: &str) -> &'static Rule {
+    RULES.iter().find(|r| r.id == id).expect("known rule id")
 }
 
 #[cfg(test)]

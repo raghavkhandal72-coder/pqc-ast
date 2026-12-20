@@ -14,8 +14,10 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use tree_sitter::{Language, Node, Parser};
 
+use crate::analysis;
 use crate::fix;
 use crate::rules::{self, Classification, Rule, Severity};
+use crate::surfaces::{self, Surface};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const SKIP_DIRS: &[&str] = &[
@@ -39,6 +41,8 @@ pub enum SourceLanguage {
     Go,
     Java,
     CSharp,
+    C,
+    Cpp,
 }
 
 impl SourceLanguage {
@@ -51,6 +55,8 @@ impl SourceLanguage {
             Self::Go => "go",
             Self::Java => "java",
             Self::CSharp => "csharp",
+            Self::C => "c",
+            Self::Cpp => "cpp",
         }
     }
 
@@ -64,6 +70,8 @@ impl SourceLanguage {
             "go" => Self::Go,
             "java" => Self::Java,
             "cs" => Self::CSharp,
+            "c" | "h" => Self::C,
+            "cpp" | "cc" | "cxx" | "hpp" | "hh" => Self::Cpp,
             _ => return None,
         })
     }
@@ -83,6 +91,8 @@ impl SourceLanguage {
             Self::Go => tree_sitter_go::LANGUAGE.into(),
             Self::Java => tree_sitter_java::LANGUAGE.into(),
             Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+            Self::C => tree_sitter_c::LANGUAGE.into(),
+            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         }
     }
 }
@@ -109,6 +119,36 @@ pub struct Finding {
     pub suggested_fix: Option<String>,
     #[serde(skip)]
     pub rule: &'static Rule,
+}
+
+/// Build a finding from a rule (shared by surface/binary/analysis scans).
+#[allow(clippy::too_many_arguments)]
+pub fn make_finding(
+    rule: &'static Rule,
+    file: &str,
+    line: usize,
+    column: usize,
+    language: &'static str,
+    matched_text: &str,
+    snippet: String,
+    parameter: Option<String>,
+) -> Finding {
+    Finding {
+        rule_id: rule.id,
+        algorithm: rule.algorithm,
+        classification: rule.classification,
+        severity: rule.severity,
+        file: file.to_owned(),
+        line,
+        column,
+        language,
+        matched_text: matched_text.to_owned(),
+        snippet,
+        guidance: rule.guidance.to_owned(),
+        parameter,
+        suggested_fix: None,
+        rule,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,6 +260,10 @@ pub struct ScanResult {
     pub diff_ref: Option<String>,
     /// Findings dropped because their line was not added/modified.
     pub filtered_by_diff: usize,
+    /// `--binary` artifact scanned, if any.
+    pub binary_path: Option<String>,
+    /// Algorithms found in the binary but not in source (diff section).
+    pub binary_only_algorithms: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -247,7 +291,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
     let mut files = Vec::new();
     if root.is_file() {
         // An explicitly named file is always scanned, even under tests/.
-        if SourceLanguage::from_path(root).is_some() {
+        if SourceLanguage::from_path(root).is_some() || Surface::from_path(root).is_some() {
             files.push(root.to_path_buf());
         }
     } else {
@@ -289,6 +333,8 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
         suppressed_by_baseline: 0,
         diff_ref: None,
         filtered_by_diff: 0,
+        binary_path: None,
+        binary_only_algorithms: Vec::new(),
     })
 }
 
@@ -333,7 +379,7 @@ fn collect_files(
             }
             collect_files(root, &path, include_tests, excludes, out)?;
         } else if file_type.is_file()
-            && SourceLanguage::from_path(&path).is_some()
+            && (SourceLanguage::from_path(&path).is_some() || Surface::from_path(&path).is_some())
             && (include_tests || !is_test_file(&name))
         {
             out.push(path);
@@ -431,6 +477,24 @@ fn scan_file(
         return Ok(None);
     };
 
+    let display_path_early = display_path(root, path);
+    if SourceLanguage::from_path(path).is_none() {
+        if let Some(surface) = Surface::from_path(path) {
+            let mut findings = match surface {
+                Surface::Pem => surfaces::scan_pem(&source, &display_path_early),
+                Surface::Config => surfaces::scan_config(&source, &display_path_early),
+                Surface::Lockfile => surfaces::scan_lockfile(&source, &display_path_early),
+                Surface::Sql => Vec::new(),
+            };
+            findings.extend(analysis::buffer_findings(
+                &source,
+                &display_path_early,
+                surface.language(),
+            ));
+            return Ok(Some(findings));
+        }
+        return Ok(None);
+    }
     let language = SourceLanguage::from_path(path).expect("filtered by extension");
     parser
         .set_language(&language.grammar(path))
@@ -440,6 +504,7 @@ fn scan_file(
     };
 
     let display_path = display_path(root, path);
+    let consts = analysis::collect_constants(&source);
     let lines: Vec<&str> = source.lines().collect();
     let mut findings = Vec::new();
     let mut seen: HashSet<(usize, &'static str)> = HashSet::new();
@@ -450,15 +515,34 @@ fn scan_file(
         if is_inspectable(node.kind()) {
             if let Ok(text) = node.utf8_text(source.as_bytes()) {
                 let token = clean_token(text);
-                if let Some(rule) = rules::match_token(token) {
+                // Constant propagation: identifier bound to a string
+                // literal naming an algorithm resolves to that rule.
+                let const_rule = consts.get(token).and_then(|v| match v {
+                    analysis::ConstVal::Str(s) => rules::match_token(s),
+                    analysis::ConstVal::Num(_) => None,
+                });
+                if let Some(rule) = rules::match_token(token).or(const_rule) {
                     let start = node.start_position();
                     let line = start.row + 1;
                     // One finding per rule per line: `rsa.RsaKeyPair`
                     // on one line is one RSA usage, not two.
                     if seen.insert((line, rule.id)) {
                         let snippet_text = snippet(&lines, start.row);
+                        let resolved = analysis::resolved_numbers(&snippet_text, &consts);
+                        let augmented = if resolved.is_empty() {
+                            snippet_text.clone()
+                        } else {
+                            format!(
+                                "{snippet_text} {}",
+                                resolved
+                                    .iter()
+                                    .map(u64::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            )
+                        };
                         let (parameter, extra_guidance) =
-                            extract_parameter(rule.algorithm, token, &snippet_text);
+                            extract_parameter(rule.algorithm, token, &augmented);
                         let mut guidance = rule.guidance.to_owned();
                         if let Some(extra) = extra_guidance {
                             guidance = format!("{guidance} {extra}");
@@ -491,6 +575,24 @@ fn scan_file(
     }
 
     downgrade_hybrid_classical(&mut findings);
+    let (hybrid, classical_only) =
+        analysis::hybrid_findings(&source, &display_path, language.as_str());
+    findings.extend(hybrid);
+    if classical_only {
+        for f in findings.iter_mut() {
+            if matches!(f.algorithm, "X25519" | "ECDH") && !f.guidance.contains("classical-only") {
+                f.guidance = format!(
+                    "{} No ML-KEM in this file: classical-only downgrade / harvest-now-decrypt-later risk.",
+                    f.guidance
+                );
+            }
+        }
+    }
+    findings.extend(analysis::buffer_findings(
+        &source,
+        &display_path,
+        language.as_str(),
+    ));
     Ok(Some(findings))
 }
 
@@ -579,6 +681,7 @@ fn is_inspectable(kind: &str) -> bool {
             | "raw_string_literal"
             | "string_literal_content"
             | "verbatim_string_literal"
+            | "system_lib_string"
     )
 }
 
