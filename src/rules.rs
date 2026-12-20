@@ -423,6 +423,19 @@ pub const RULES: &[Rule] = &[
     Rule { id: "PQC114", algorithm: "Classical-only key exchange", classification: QuantumVulnerable, severity: Low,
         patterns: &["classicalonly"], guidance: "Classical-only key exchange with no ML-KEM in file: harvest-now-decrypt-later / downgrade risk; add hybrid X25519+ML-KEM-768.",
         primitive: "key-agree", oid: None },
+    // ---- LLVM IR secret-taint (KyberSlash class) ------------------------
+    Rule { id: "PQC401", algorithm: "Secret-dependent division", classification: Weak, severity: High,
+        patterns: &["kyberslash"], guidance: "Variable-time division/remainder on secret data (KyberSlash class): replace with constant-time Barrett/Montgomery reduction or masked arithmetic; division latency leaks secret bits.",
+        primitive: "other", oid: None },
+    Rule { id: "PQC402", algorithm: "Secret-dependent branch", classification: Weak, severity: High,
+        patterns: &["secretbranch"], guidance: "Conditional branch on secret data leaks through timing/cache: use constant-time selection (cmov/masking) instead of control flow.",
+        primitive: "other", oid: None },
+    Rule { id: "PQC403", algorithm: "Secret-indexed memory", classification: Weak, severity: High,
+        patterns: &["secretindex"], guidance: "Memory access indexed by secret data leaks through cache timing: use constant-time table access (bitsliced / gather with masking) or prefetch the whole table.",
+        primitive: "other", oid: None },
+    Rule { id: "PQC404", algorithm: "Secret select", classification: Weak, severity: Info,
+        patterns: &["secretselect"], guidance: "select on a secret condition usually lowers to cmov, but that is target-dependent: verify the emitted assembly is branchless on every target you ship.",
+        primitive: "other", oid: None },
 ];
 
 /// Split a token into lowercase segments: on non-alphanumeric separators,

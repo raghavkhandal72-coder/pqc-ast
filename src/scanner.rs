@@ -43,6 +43,7 @@ pub enum SourceLanguage {
     CSharp,
     C,
     Cpp,
+    Swift,
 }
 
 impl SourceLanguage {
@@ -57,6 +58,7 @@ impl SourceLanguage {
             Self::CSharp => "csharp",
             Self::C => "c",
             Self::Cpp => "cpp",
+            Self::Swift => "swift",
         }
     }
 
@@ -72,6 +74,7 @@ impl SourceLanguage {
             "cs" => Self::CSharp,
             "c" | "h" => Self::C,
             "cpp" | "cc" | "cxx" | "hpp" | "hh" => Self::Cpp,
+            "swift" => Self::Swift,
             _ => return None,
         })
     }
@@ -93,6 +96,7 @@ impl SourceLanguage {
             Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
             Self::C => tree_sitter_c::LANGUAGE.into(),
             Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+            Self::Swift => tree_sitter_swift::LANGUAGE.into(),
         }
     }
 }
@@ -264,6 +268,8 @@ pub struct ScanResult {
     pub binary_path: Option<String>,
     /// Algorithms found in the binary but not in source (diff section).
     pub binary_only_algorithms: Vec<String>,
+    /// Relative paths of every file scanned (attestation leaves).
+    pub scanned_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -291,7 +297,10 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
     let mut files = Vec::new();
     if root.is_file() {
         // An explicitly named file is always scanned, even under tests/.
-        if SourceLanguage::from_path(root).is_some() || Surface::from_path(root).is_some() {
+        if SourceLanguage::from_path(root).is_some()
+            || Surface::from_path(root).is_some()
+            || is_llvm_ir(root)
+        {
             files.push(root.to_path_buf());
         }
     } else {
@@ -302,12 +311,14 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
     let mut parser = Parser::new();
     let mut findings = Vec::new();
     let mut files_scanned = 0usize;
+    let mut scanned_files: Vec<String> = Vec::new();
     let mut files_skipped = 0usize;
 
     for file in &files {
         match scan_file(&mut parser, root, file, options.suggest_fix) {
             Ok(Some(mut file_findings)) => {
                 files_scanned += 1;
+                scanned_files.push(display_path(root, file));
                 findings.append(&mut file_findings);
             }
             Ok(None) => files_skipped += 1,
@@ -335,7 +346,13 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
         filtered_by_diff: 0,
         binary_path: None,
         binary_only_algorithms: Vec::new(),
+        scanned_files,
     })
+}
+
+pub fn is_llvm_ir(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ll"))
 }
 
 fn collect_files(
@@ -379,7 +396,9 @@ fn collect_files(
             }
             collect_files(root, &path, include_tests, excludes, out)?;
         } else if file_type.is_file()
-            && (SourceLanguage::from_path(&path).is_some() || Surface::from_path(&path).is_some())
+            && (SourceLanguage::from_path(&path).is_some()
+                || Surface::from_path(&path).is_some()
+                || is_llvm_ir(&path))
             && (include_tests || !is_test_file(&name))
         {
             out.push(path);
@@ -478,6 +497,13 @@ fn scan_file(
     };
 
     let display_path_early = display_path(root, path);
+    if is_llvm_ir(path) {
+        return Ok(Some(crate::llvm::analyze_ir(
+            &source,
+            &display_path_early,
+            &[],
+        )));
+    }
     if SourceLanguage::from_path(path).is_none() {
         if let Some(surface) = Surface::from_path(path) {
             let mut findings = match surface {
@@ -682,6 +708,7 @@ fn is_inspectable(kind: &str) -> bool {
             | "string_literal_content"
             | "verbatim_string_literal"
             | "system_lib_string"
+            | "simple_identifier"
     )
 }
 
