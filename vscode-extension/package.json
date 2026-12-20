@@ -1,0 +1,43 @@
+{
+  "name": "pqc-ast",
+  "displayName": "pqc-ast — Quantum-Vulnerable Crypto Scanner",
+  "description": "Inline diagnostics for quantum-vulnerable and weak cryptography, powered by the pqc-ast CLI (10 languages, SARIF/CBOM).",
+  "version": "0.1.0",
+  "publisher": "raghavkhandal72-coder",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/raghavkhandal72-coder/pqc-ast" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Linters", "Programming Languages"],
+  "keywords": ["pqc", "post-quantum", "cryptography", "security", "ml-kem"],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onLanguage:rust", "onLanguage:python", "onLanguage:javascript", "onLanguage:typescript",
+    "onLanguage:javascriptreact", "onLanguage:typescriptreact", "onLanguage:go", "onLanguage:java",
+    "onLanguage:csharp", "onLanguage:c", "onLanguage:cpp", "onLanguage:swift",
+    "onCommand:pqcAst.scanWorkspace", "onCommand:pqcAst.scanCurrentFile"
+  ],
+  "contributes": {
+    "commands": [
+      { "command": "pqcAst.scanWorkspace", "title": "pqc-ast: Scan Workspace" },
+      { "command": "pqcAst.scanCurrentFile", "title": "pqc-ast: Scan Current File" }
+    ],
+    "configuration": {
+      "title": "pqc-ast",
+      "properties": {
+        "pqcAst.binaryPath": { "type": "string", "default": "pqc-ast", "description": "Path to the pqc-ast binary. Default: 'pqc-ast' on PATH (install: cargo install pqc-ast)." },
+        "pqcAst.scanOnSave": { "type": "boolean", "default": true, "description": "Scan the current file on save." },
+        "pqcAst.includeTests": { "type": "boolean", "default": false, "description": "Include test files in scans (--include-tests)." }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "test": "tsc -p ./ && node --test out/test/mapping.test.js",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.3.0"
+  }
+}
