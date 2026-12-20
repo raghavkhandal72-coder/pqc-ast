@@ -22,10 +22,29 @@ needed on Ubuntu so `<asm/types.h>` resolves; the program itself is
 freestanding (minimal vendored libbpf-style definitions, no libbpf
 headers required to compile).
 
-## Load (not done by pqc-ast; needs root / CAP_BPF)
+## Load (loader included; needs a privileged host)
 
-pqc-ast never loads eBPF. Loading requires privileges and a
-libbpf-based userspace loader, e.g.:
+`loader.c` is a dependency-free raw-syscall loader/capability probe:
+
+```sh
+cc -O2 -Wall -o loader loader.c && ./loader
+# BPF_MAP_CREATE -> BPF_PROG_LOAD -> perf_event_open uprobe attach
+```
+
+Genuine attempt in the dev sandbox (2026-12-20, euid=0,
+CAP_BPF+CAP_PERFMON in CapEff, seccomp filter active,
+unprivileged_bpf_disabled=2, perf_event_paranoid=4):
+
+```text
+BPF_MAP_CREATE failed: errno=1 (Operation not permitted)
+BPF_PROG_LOAD failed: errno=1 (Operation not permitted)
+perf_event_open(uprobe) failed: errno=13 (Permission denied)
+```
+
+So the program is compile-verified and the loader is real, but it
+has **not** been loaded/run in that sandbox. On a privileged host,
+full `tls_uprobe.o` loading (ELF relocations, ringbuf, 6 uprobes on
+libssl) is normally done with a libbpf skeleton, e.g.:
 
 ```sh
 # Inspect the object
@@ -47,9 +66,9 @@ pqc-ast scan . --runtime-log events.jsonl
 
 ## Honest limits
 
-- Compile-verified only in this repo's dev environment; **not
-  loaded or run** there (no CAP_BPF in the sandbox). Treat the
-  loader step as yours to validate on a real host.
+- Compile-verified + loader included; **not loaded or run** in the
+  dev sandbox (seccomp blocks bpf(2)/perf_event_open — exact errnos
+  above). Validate loading on a real host.
 - `EVP_DigestInit_ex` / `EVP_EncryptInit_ex` events carry an
   algorithm *class* id; resolving the exact EVP_MD/EVP_CIPHER name
   needs loader-side symbol resolution (`OBJ_nid2sn` in the target),

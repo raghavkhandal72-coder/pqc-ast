@@ -103,10 +103,15 @@ arithmetic/bitwise/`phi`/`select`/casts/`icmp`/loads. Sinks: secret
 clang-23-generated `.ll` fixture (`tests/fixtures/llvm/kyberslash.ll`,
 provenance in header) plus hand-written branch/clean fixtures; the
 clean constant-time fixture yields zero findings.
-Limits: intra-procedural only, name-based sources (unnamed `%0`
-secrets are missed unless derived from a named source), no alias
-analysis, no inter-procedural propagation. A lint with a taint path,
-not a constant-time proof.
+Inter-procedural (round 5): per-function summaries — which
+parameters reach a sink, which taint the return value — are computed
+to a fixpoint and instantiated at call sites, so a secret passed
+from a caller into a helper that divides by it is flagged at the
+helper's sink line with a cross-function taint path (verified on a
+clang-generated `interproc.ll` fixture; clean helper not flagged).
+Limits: name-based sources (unnamed `%0` secrets are missed unless
+derived from a named source), no alias/points-to/heap taint, direct
+calls only. A lint with a taint path, not a constant-time proof.
 
 ### Constraint prover (`src/prover.rs`, `--prove`)
 A small real DPLL SAT solver (unit propagation + model extraction)
@@ -118,10 +123,20 @@ Properties: "no silent classical downgrade"
 never reused" (reuse ↔ aead ∧ constant ∧ ¬random ∧ ¬counter).
 Refutation prints a concrete counterexample assignment; proof means
 no assignment consistent with the extracted facts violates the
-property. This is NOT Z3: no bit-vectors/arithmetic/full CFG. A z3
-binary, if present, is detected and reported, but the built-in
-solver runs; an SMT backend is roadmap. Absence of a fact pattern is
-recorded as false, so proofs are only as complete as extraction.
+property. Absence of a fact pattern is recorded as false, so proofs
+are only as complete as extraction.
+Round 5 — real Z3 backend (`--features z3`, `--solver auto|z3|dpll`):
+the `z3` crate links system libz3 (verified against libz3 5.5.0
+from the pip `z3-solver` wheel; version string is read back from
+`Z3_get_version` and printed). Build:
+`Z3_SYS_Z3_HEADER=<prefix>/include/z3.h RUSTFLAGS="-L <prefix>/lib" cargo build --features z3`
+and run with `LD_LIBRARY_PATH=<prefix>/lib` if libz3 is not on the
+system path. Z3 additionally checks a bit-vector property DPLL
+cannot express: a fixed-width AEAD nonce counter wraps within
+2^width messages (counterexample e.g. initial_counter=0,
+messages=4294967296 for u32). Without the feature, `--solver z3`
+errors with build instructions and `auto` falls back to DPLL,
+labelled as such. Still no full-CFG/arithmetic modelling of source.
 
 ### Attested CBOM (`src/attest.rs`, `--attest-cbom`)
 SHA-256 Merkle root over per-file leaves
@@ -132,29 +147,52 @@ attestation contains hashes/counts only — no source.
 integration suite); `--inclusion-proof <relpath>` emits a Merkle
 inclusion proof verifiable against the root.
 This is a hash-commitment attestation: tamper-evident and
-source-private, but NOT zero-knowledge — it does not prove correct
-scanning to a party who cannot rescan. zkVM (RISC Zero/SP1) proofs
-remain roadmap.
+source-private, but by itself NOT zero-knowledge.
+Round 5 — real ZK (`src/zk.rs`, `--features zk`, `--zk-attest` /
+`--zk-verify`): a Groth16 SNARK (arkworks, BN254) proving knowledge
+of 16 private leaf field elements (derived from the per-file leaf
+hashes, zero-padded) whose MiMC (91-round, SHA-256-derived
+constants) Merkle root equals the public root. Proof is 128 bytes;
+measured locally (debug build): prove+setup ≈10.7s, verify ≈0.09s;
+tampered public root fails verification; leaves do not appear in
+the proof JSON. Precise scope: this is NOT a zkVM proof and NOT a
+proof about the SHA-256 root above (separate MiMC root over the
+same leaves); the trusted setup is generated locally per
+attestation, so production use needs a ceremony. zkVM attempts
+(2026-12-20): RISC Zero `rzup` installed but `rzup install` failed
+fetching GitHub releases (`InvalidCertificate(UnknownIssuer)` —
+sandbox egress proxy CA not in webpki roots); SP1 `sp1up` +
+cargo-prove 6.10.0 installed (after TAR_OPTIONS=--no-same-owner)
+but toolchain install failed the same way
+(`error sending request for url https://api.github.com/repos/succinctlabs/rust/releases`).
+Hence Groth16, labelled exactly.
 
 ### eBPF + runtime correlation (`ebpf/`, `src/runtime.rs`)
 `ebpf/tls_uprobe.c`: real eBPF uprobes on OpenSSL
 (`SSL_read/write`, `EVP_DigestInit_ex`, `EVP_EncryptInit_ex`,
 `RSA_generate_key_ex`, `EVP_PKEY_keygen_init`), ring-buffer events,
 freestanding (vendored minimal definitions). Compile-verified with
-clang 23 `-target bpf` (6 uprobe sections); NOT loaded/run in the
-dev sandbox (no CAP_BPF) and pqc-ast never loads it — see
-`ebpf/README.md` for loader steps and limits (EVP name resolution is
-loader-side; x86-64 arg registers).
+clang 23 `-target bpf` (6 uprobe sections). Round 5 added
+`ebpf/loader.c`, a raw-syscall loader/capability probe
+(BPF_MAP_CREATE → BPF_PROG_LOAD → perf_event_open uprobe attach +
+trigger), and a genuine load attempt in the dev sandbox
+(2026-12-20): `BPF_MAP_CREATE failed: errno=1 (Operation not
+permitted)`, `BPF_PROG_LOAD failed: errno=1`,
+`perf_event_open(uprobe) failed: errno=13 (Permission denied)` —
+despite euid=0 and CAP_BPF/CAP_PERFMON in CapEff, the sandbox
+seccomp filter (Seccomp: 2, 5 filters, NoNewPrivs: 1;
+unprivileged_bpf_disabled=2, perf_event_paranoid=4) blocks it.
+So: compile-verified + loader included, NOT loaded/run here;
+validate on a privileged host (see `ebpf/README.md`).
 `--runtime-log <file>` fully works today: parses TLS handshake /
 OpenSSL trace / eBPF JSON lines into observed algorithms and
 correlates with static findings into confirmed-at-runtime,
 static-only, and runtime-only (the dangerous gap) buckets.
 
 ## NOT implemented (roadmap, not claimed)
-Full Z3/SMT proving (bit-precise), zkVM-attested CBOMs (SP1/RISC
-Zero), inter-procedural LLVM taint / alias analysis, LMS/XMSS
-state-reuse checking, dead-store zeroization auditing,
-inter-procedural call-graph/HNDL scoring, deterministic codemods,
-and build-graph (Bazel) monorepo analysis. The round-4 modes above
-are deliberately scoped subsets of the first four; none should be
-mistaken for the full research-grade versions.
+zkVM-attested CBOMs (SP1/RISC Zero — toolchain install blocked by
+sandbox TLS, see above; Groth16 ZK is implemented instead),
+alias/points-to LLVM taint, LMS/XMSS state-reuse checking,
+dead-store zeroization auditing, inter-procedural call-graph/HNDL
+scoring, deterministic codemods, and build-graph (Bazel) monorepo
+analysis.
