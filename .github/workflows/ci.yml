@@ -92,3 +92,53 @@ jobs:
             pqc-ast-${{ matrix.target }}.tar.gz
             pqc-ast-${{ matrix.target }}.zip
           if-no-files-found: ignore
+
+  ebpf-test:
+    name: eBPF loader on real kernel (sudo)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install clang, libbpf and OpenSSL headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libbpf-dev linux-headers-$(uname -r) libssl-dev || \
+            sudo apt-get install -y clang libbpf-dev libssl-dev
+      - name: Compile eBPF uprobe program (clang -target bpf)
+        run: |
+          clang -O2 -g -target bpf -Wall -I/usr/include/x86_64-linux-gnu \
+            -c ebpf/tls_uprobe.c -o /tmp/tls_uprobe.o
+          file /tmp/tls_uprobe.o
+          llvm-objdump -h /tmp/tls_uprobe.o | grep -E 'uprobe/|\.maps|license' || \
+            readelf -S /tmp/tls_uprobe.o | grep -E 'uprobe/|\.maps|license'
+      - name: Compile loader and OpenSSL-linked test program
+        run: |
+          cc -O2 -Wall -Wextra -o /tmp/loader ebpf/loader.c
+          cat > /tmp/ssl_target.c <<'C'
+          #include <openssl/evp.h>
+          #include <openssl/ssl.h>
+          #include <stdio.h>
+          int main(void) {
+              SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+              EVP_MD_CTX *md = EVP_MD_CTX_new();
+              EVP_DigestInit_ex(md, EVP_sha256(), NULL);
+              printf("openssl target ok: ctx=%p md=%p\n", (void *)ctx, (void *)md);
+              return (ctx && md) ? 0 : 1;
+          }
+          C
+          cc -O2 -Wall -o /tmp/ssl_target /tmp/ssl_target.c -lssl -lcrypto
+          /tmp/ssl_target
+          ldd /tmp/ssl_target | grep -E 'libssl|libcrypto'
+      - name: Run loader self-test with sudo (real kernel proof)
+        run: |
+          set -o pipefail
+          sudo /tmp/loader --self-test | tee /tmp/loader.out
+          grep -q '^PASS map-created$' /tmp/loader.out
+          grep -q '^PASS program-loaded$' /tmp/loader.out
+          grep -q '^PASS ebpf-self-test$' /tmp/loader.out
+          if grep -q '^PASS uprobe-attached$' /tmp/loader.out; then
+            echo "uprobe attach: PASS"
+          else
+            echo "::warning::uprobe attach not established on this runner (see loader output above)"
+          fi
