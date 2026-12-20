@@ -7,7 +7,7 @@
 **Inventory the cryptography in your codebase — before you have to migrate it blind.**
 
 A tree-sitter AST scanner that finds quantum-vulnerable and weak crypto in
-Rust, Python, JavaScript/TypeScript, Go, Java, and C# source, and emits text,
+Rust, Python, JavaScript/TypeScript, Go, Java, C#, and C/C++ source, and emits text,
 JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidance.
 
 [![CI](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml/badge.svg)](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml)
@@ -51,10 +51,13 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 | | |
 | --- | --- |
 | 🌳 **AST, not grep** | Identifier, type, property, and string-literal nodes only — comments never produce findings, and `description` doesn't match DES. |
-| 🧬 **30 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
+| 🧬 **36 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
 | 📐 **Parameter extraction** | Key sizes and parameter sets named on the finding's line are reported (`RSA-1024`, `ML-KEM-512`, `secp256r1`); undersized RSA gets an urgent note. |
 | 🔀 **PR diff-only mode** | `--diff origin/main` reports only findings on added/modified lines (untracked files count as new), so legacy codebases can gate PRs on new crypto without fixing history first. |
 | 🩹 **Migration snippets** | `--suggest-fix` attaches a language-specific hybrid-PQC guidance snippet to each finding (ML-KEM-768+X25519, ML-DSA, AES-256-GCM, SHA-256/Argon2id) in text/JSON/Markdown/SARIF. |
+| 🧬 **Dataflow-lite** | Constant propagation (`ALGO = "RSA"`, `KEY_SIZE = 1024`), hybrid combiner check (combined vs uncombined), and a buffer/MTU overflow predictor vs ML-KEM-768/ML-DSA-65 sizes. Heuristics — see [docs/DESIGN.md](docs/DESIGN.md). |
+| 🗂️ **Non-code surfaces** | PEM cert/key OID scan, TLS/infra config scan, lockfile legacy-package inventory, SQL column sizes, and `--binary` embedded-crypto scan with source-vs-binary diff. |
+| 🤖 **MCP server** | `pqc-ast --mcp` serves `pqc_scan` over stdio (protocol 2024-11-05) for Claude/Cursor — config below. |
 | 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
 | 🎯 **Migration priority** | Severity-weighted ranking of what to migrate first, plus a quantum-readiness percentage, in text/JSON/Markdown output. |
 | 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON, Markdown, and text. |
@@ -326,11 +329,11 @@ benchmark your own corpus.
 
 - It is an inventory scanner, not a vulnerability scanner: a finding is
   not proof of exploitability, and no finding is not proof of safety.
-- Runtime/config-chosen algorithms, negotiated TLS/SSH suites, crypto
-  inside dependencies or compiled binaries, and obfuscated/dynamic
-  names are invisible to identifier matching.
-- It does not verify that a hybrid combiner, ML-KEM parameter set, or
-  `--suggest-fix` snippet is correctly implemented in your code.
+- Runtime-chosen algorithms, negotiated TLS/SSH suites, and
+  obfuscated/dynamic names are invisible. Config, PEM, lockfile, and
+  `--binary` scans are heuristics (see docs/DESIGN.md), not proofs.
+- Hybrid combiner checking is dataflow-lite: it cannot prove correct
+  combining, domain separation, or `--suggest-fix` correctness.
 - False positives exist (see limitations); treat output as an audit
   starting point, not a compliance verdict.
 
@@ -347,12 +350,11 @@ benchmark your own corpus.
   Scanning this repo flags its own rule table.
 - **X25519 is flagged classical-only**, not "broken" — and the scanner can't
   prove a hybrid combiner is correct, only notice ML-KEM nearby.
-- **Parameter extraction is line-local**: RSA modulus / ML-KEM parameter
-  set / curve name are read from the finding's own line only
-  (`rsa.initialize(1024)` → `RSA-1024`); sizes set on other lines or via
-  variables aren't resolved.
-- Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#. C/C++ and
-  PHP are natural next grammars.
+- **Parameter extraction is line-local plus constants**: sizes on the
+  finding's line, or bound to a simple file-level constant
+  (`KEY_SIZE = 1024`), are resolved; cross-file/computed values aren't.
+- Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#, C, C++.
+  PHP is a natural next grammar.
 
 ## ❓ FAQ
 
@@ -379,7 +381,8 @@ No network calls at all. Your source never leaves the machine.
 - [x] Baseline file to grandfather existing findings in CI
 - [x] PR diff-only mode (`--diff`) and `--suggest-fix` snippets
 - [x] Pre-commit hook (`.pre-commit-hooks.yaml`)
-- [ ] C/C++ and PHP grammars
+- [x] C/C++ grammars
+- [ ] PHP grammar
 - [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
 - [ ] Prebuilt release binaries (CI already builds them on version tags)
 
@@ -414,3 +417,24 @@ MIT — see [LICENSE](LICENSE).
 If this saved you a crypto audit, a ⭐ helps other teams find it.
 
 </div>
+
+## 🤖 MCP server mode
+
+```sh
+pqc-ast --mcp   # stdio JSON-RPC, protocol 2024-11-05, tool: pqc_scan
+```
+
+Claude Desktop / Cursor (`mcpServers` config):
+
+```json
+{
+  "mcpServers": {
+    "pqc-ast": { "command": "pqc-ast", "args": ["--mcp"] }
+  }
+}
+```
+
+`pqc_scan` takes `{path, format?, fail_on?}` and returns the report
+(JSON by default) as text content. Design and honest limits:
+[docs/DESIGN.md](docs/DESIGN.md). 48 tests, all passing
+(`cargo test`).

@@ -6,12 +6,16 @@
 //! pqc-ast scan src --format sarif --fail-on vulnerable
 //! ```
 
+mod analysis;
 mod baseline;
+mod binary;
 mod diff;
 mod fix;
+mod mcp;
 mod report;
 mod rules;
 mod scanner;
+mod surfaces;
 
 use std::fs;
 use std::path::PathBuf;
@@ -27,7 +31,7 @@ use scanner::ScanOptions;
     name = "pqc-ast",
     version,
     about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, or Markdown",
-    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, and C#. \
+    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, and C/C++. \
 It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak \
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
 strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration \
@@ -36,6 +40,10 @@ pqc-ast scan . --format sarif --output results.sarif --fail-on weak\n  \
 pqc-ast scan . --diff origin/main --suggest-fix --fail-on weak"
 )]
 struct Cli {
+    /// Run as an MCP server over stdio (tools: pqc_scan).
+    #[arg(long)]
+    mcp: bool,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -111,6 +119,11 @@ struct ScanArgs {
     /// migratable finding (guidance pseudocode, not drop-in code).
     #[arg(long)]
     suggest_fix: bool,
+
+    /// Also scan this compiled binary for embedded crypto strings/
+    /// constants and print a source-vs-binary diff section.
+    #[arg(long)]
+    binary: Option<PathBuf>,
 }
 
 impl Default for ScanArgs {
@@ -126,6 +139,7 @@ impl Default for ScanArgs {
             excludes: Vec::new(),
             diff: None,
             suggest_fix: false,
+            binary: None,
         }
     }
 }
@@ -139,6 +153,15 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
             suggest_fix: args.suggest_fix,
         },
     )?;
+
+    if let Some(binary_path) = &args.binary {
+        let binary_findings = binary::scan_binary(binary_path)?;
+        result.binary_only_algorithms =
+            binary::binary_only_algorithms(&result.findings, &binary_findings);
+        result.binary_path = Some(binary_path.display().to_string());
+        result.findings.extend(binary_findings);
+        result.summary = scanner::summarize(&result.findings);
+    }
 
     if let Some(git_ref) = &args.diff {
         let added = diff::added_lines(&args.path, git_ref)?;
@@ -201,6 +224,15 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if cli.mcp {
+        return match mcp::serve() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let args = match cli.command {
         Some(Command::Scan(args)) => args,
         None => ScanArgs::default(),
