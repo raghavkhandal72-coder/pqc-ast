@@ -80,6 +80,13 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 cargo install --git https://github.com/raghavkhandal72-coder/pqc-ast
 ```
 
+**Homebrew (macOS/Linux):**
+
+```sh
+brew tap raghavkhandal72-coder/tap
+brew install pqc-ast
+```
+
 **From a clone:**
 
 ```sh
@@ -99,7 +106,7 @@ also the easiest way to use it in CI without a Rust toolchain.
 ```yaml
 repos:
   - repo: https://github.com/raghavkhandal72-coder/pqc-ast
-    rev: v0.2.0
+    rev: v0.5.0
     hooks:
       - id: pqc-ast
         # args: [--diff, HEAD]   # optional: gate only on new lines
@@ -200,8 +207,8 @@ And the CBOM it emits (one `cryptographic-asset` component per algorithm):
 
 ```mermaid
 flowchart LR
-    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go · Java · C#]
-    B --> C[Match AST nodes<br/>against 30 rules]
+    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go · Java · C# · C/C++ · Swift (10 languages)]
+    B --> C[Match AST nodes<br/>against 40 rules]
     C --> D[Dedupe per file/line/rule<br/>hybrid-aware severity]
     D --> E{Report}
     E --> F[Text]
@@ -256,7 +263,7 @@ flowchart LR
 | TLS/SSH endpoint scanners | ❌ live endpoints only | ✅ negotiated suites | ⚠️ varies |
 | Dependency SBOM | ⚠️ packages, not usage | ❌ | ✅ CycloneDX/SPDX |
 | Manual spreadsheet | ✅ once | ✅ | ❌ stale immediately |
-| **pqc-ast** | ✅ AST-level | ✅ 30 rules + guidance | ✅ CBOM + SARIF |
+| **pqc-ast** | ✅ AST-level | ✅ 40 rules + guidance | ✅ CBOM + SARIF |
 
 These are complements, not competitors: endpoint scanning sees what's
 negotiated on the wire, SBOMs see dependencies, and `pqc-ast` sees what your
@@ -348,9 +355,10 @@ benchmark your own corpus.
 - The prover's facts are a boolean abstraction of source patterns
   (real Z3 solving, heuristic extraction); the ZK attestation is
   Groth16 over a MiMC root with a locally generated trusted setup
-  (not a zkVM, not a ceremony); the eBPF tracer is compile-verified
-  and its loader is included, but loading was blocked in the dev
-  sandbox (EPERM, seccomp) — validate on a privileged host.
+  (not a zkVM, not a ceremony); the eBPF loader passes on a real Linux kernel in GitHub
+  Actions (the `ebpf-test` job, CI run #36: map created, program
+  loaded, uprobe attached under sudo) — the dev sandbox itself
+  blocks loading (EPERM, seccomp), so CI is the public proof.
   Exact scopes: docs/DESIGN.md.
 
 ## ⚠️ Honest limitations
@@ -403,7 +411,7 @@ No network calls at all. Your source never leaves the machine.
   loader + runtime correlation
 - [ ] PHP grammar
 - [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
-- [ ] Prebuilt release binaries (CI already builds them on version tags)
+- [x] Prebuilt release binaries (signed v0.5.0 release with SLSA attestation is live)
 
 Ideas and votes welcome in [issues](https://github.com/raghavkhandal72-coder/pqc-ast/issues).
 
