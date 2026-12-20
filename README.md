@@ -279,7 +279,21 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--llvm-ir FILE.ll] [--secret-pattern NAME]...
                     [--prove] [--attest-cbom FILE | --verify-attestation FILE]
                     [--inclusion-proof RELPATH] [--runtime-log FILE]
+pqc-ast tui [PATH] [--include-tests]
 ```
+
+### 🖥️ Interactive TUI
+
+`pqc-ast tui [PATH]` opens a Codex-style dark 2-pane terminal UI
+(ratatui + crossterm): the left pane lists findings with a red/green
+diff (vulnerable line vs. the `--suggest-fix` migration snippet), the
+right pane shows the severity summary table, rule/language metadata,
+migration steps, and the severity-weighted migration priority.
+Keys: `↑`/`↓` or `j`/`k` navigate, `/` filter (algorithm, file, rule,
+severity…), `Tab` switch pane, `g`/`G` top/bottom, `q`/`Ctrl+C` quit.
+The terminal is restored on exit and on panic. It is human-only:
+with stdin/stdout not a TTY it exits 2 with a clear message — use
+`scan` for pipes and CI.
 
 - `PATH` defaults to `.`; running bare `pqc-ast` scans `.` as text.
 - `--fail-on` defaults to `vulnerable`.
@@ -463,7 +477,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 74 tests by default, 79 with
+[docs/DESIGN.md](docs/DESIGN.md). 79 tests by default, 84 with
 `--features z3,zk`, all passing (`cargo test`).
 
 ## Verify a release

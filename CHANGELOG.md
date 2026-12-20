@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — interactive TUI
+- `pqc-ast tui [PATH] [--include-tests]`: Codex-style dark 2-pane
+  ratatui/crossterm UI — findings list + red/green vulnerable-vs-
+  migration diff (left), severity table + rule metadata + migration
+  steps/priority (right), `↑/↓ navigate · / filter · Tab switch pane
+  · q quit` shortcut bar, `/` filter mode, `j`/`k`, `g`/`G`.
+  Terminal restored on exit/panic; non-TTY exits 2 with a clear
+  error. 5 headless tests (state + TestBackend render); 79 tests
+  default, 84 with `--features z3,zk`.
+
 ### Added (round 5) — v0.5.0
 - Real Z3 prover backend (`--features z3`, `--solver auto|z3|dpll`):
   libz3 via the `z3` crate (verified 5.5.0), same two properties
