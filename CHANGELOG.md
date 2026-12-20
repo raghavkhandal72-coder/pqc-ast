@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (round 3)
+- C and C++ grammars (9 languages total): OpenSSL/BoringSSL/SymCrypt/
+  CNG/libsodium classical names via the rule table.
+- File-level constant propagation: `KEY_SIZE = 1024` / `ALGO = "RSA"`
+  resolve at use sites (parameter extraction + algorithm detection).
+- Non-code surfaces: PEM cert/key OID scan, TLS/infra config scan
+  (legacy TLS, weak ciphers, RSA key-exchange suites), lockfile
+  legacy-crypto-package inventory, SQL column sizes.
+- Hybrid combiner verification (PQC205 ok / PQC113 uncombined,
+  heuristic dataflow-lite) and classical-only downgrade notes.
+- Buffer/MTU overflow predictor vs ML-KEM-768/ML-DSA-65 sizes (PQC112).
+- `--binary <path>`: embedded crypto string/constant scan with
+  source-vs-binary diff section.
+- `--mcp`: stdio MCP server (2024-11-05) exposing `pqc_scan`.
+- `docs/DESIGN.md` with honest limits and not-implemented roadmap.
+- 36 rules total; 48 tests.
+
 ### Added
 
 - `--diff <ref>` PR diff-only mode: only findings on added/modified
