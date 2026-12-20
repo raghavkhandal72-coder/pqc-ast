@@ -1,0 +1,11 @@
+site_name: pqc-ast
+site_url: https://raghavkhandal72-coder.github.io/pqc-ast/
+repo_url: https://github.com/raghavkhandal72-coder/pqc-ast
+theme:
+  name: material
+  palette:
+    scheme: slate
+nav:
+  - Home: index.md
+# Skeleton: `pip install mkdocs-material && mkdocs serve` in docs-site/.
+# Not yet deployed to GitHub Pages.

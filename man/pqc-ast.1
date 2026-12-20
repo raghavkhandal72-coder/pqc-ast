@@ -1,0 +1,54 @@
+.TH PQC-AST 1
+.SH NAME
+pqc-ast
+.SH SYNOPSIS
+.br
+A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, and Swift, plus LLVM IR secret-taint analysis. It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration guidance for every finding.
+.br
+
+.br
+Examples:
+.br
+  pqc-ast scan .
+.br
+  pqc-ast scan src --format cbom --output cbom.json
+.br
+  pqc-ast scan . --format sarif --output results.sarif --fail-on weak
+.br
+  pqc-ast scan . --diff origin/main --suggest-fix --fail-on weak
+.br
+
+.br
+Usage: pqc-ast [OPTIONS] [COMMAND]
+.br
+
+.br
+Commands:
+.br
+  scan  Scan a file or directory tree (default: current directory)
+.br
+  tui   Interactive 2-pane TUI: findings + red/green migration diff on the left, severity table + migration guide on the right. Human-only; errors clearly when stdin/stdout is not a TTY
+.br
+  demo  30-second demo: scan a bundled vulnerable sample (written to a temp dir) and print findings + migration snippets. Exit 0
+.br
+  help  Print this message or the help of the given subcommand(s)
+.br
+
+.br
+Options:
+.br
+      --mcp
+.br
+          Run as an MCP server over stdio (tools: pqc_scan)
+.br
+
+.br
+  -h, --help
+.br
+          Print help (see a summary with '-h')
+.br
+
+.br
+  -V, --version
+.br
+          Print version
