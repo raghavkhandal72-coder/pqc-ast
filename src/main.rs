@@ -14,6 +14,7 @@ mod diff;
 mod fix;
 mod llvm;
 mod mcp;
+mod patch;
 mod prover;
 mod report;
 mod rules;
@@ -141,6 +142,13 @@ struct ScanArgs {
     #[arg(long)]
     suggest_fix: bool,
 
+    /// Write a unified-diff auto-fix patch here: mechanically safe
+    /// weak-hash -> SHA-256 swaps only (exact known call shapes).
+    /// All other findings are guidance-only (--suggest-fix), never
+    /// guessed. Apply with `git apply`.
+    #[arg(long = "fix-patch", value_name = "FILE")]
+    fix_patch: Option<PathBuf>,
+
     /// Also scan this compiled binary for embedded crypto strings/
     /// constants and print a source-vs-binary diff section.
     #[arg(long)]
@@ -214,6 +222,7 @@ impl Default for ScanArgs {
             excludes: Vec::new(),
             diff: None,
             suggest_fix: false,
+            fix_patch: None,
             binary: None,
             llvm_ir: None,
             secret_patterns: Vec::new(),
@@ -268,6 +277,19 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
         eprintln!(
             "pqc-ast: diff-only vs {git_ref}: {} findings on unchanged lines filtered out",
             result.filtered_by_diff
+        );
+    }
+
+    if let Some(patch_path) = &args.fix_patch {
+        let outcome = patch::generate_patch(&args.path, &result.findings)?;
+        fs::write(patch_path, &outcome.patch)
+            .with_context(|| format!("failed to write patch to {}", patch_path.display()))?;
+        eprintln!(
+            "pqc-ast: fix patch written to {} ({} auto-fixed, {} guidance-only; apply with `git apply {}`)",
+            patch_path.display(),
+            outcome.fixed,
+            outcome.guidance_only,
+            patch_path.display()
         );
     }
 
