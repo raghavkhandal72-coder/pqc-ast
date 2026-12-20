@@ -6,6 +6,7 @@
 //! pqc-ast scan src --format sarif --fail-on vulnerable
 //! ```
 
+mod baseline;
 mod report;
 mod rules;
 mod scanner;
@@ -23,8 +24,8 @@ use scanner::ScanOptions;
 #[command(
     name = "pqc-ast",
     version,
-    about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, or CycloneDX CBOM",
-    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, and Go. \
+    about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, or Markdown",
+    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, and C#. \
 It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak \
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
 strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration \
@@ -48,6 +49,8 @@ enum Format {
     Json,
     Sarif,
     Cbom,
+    /// Markdown report for PR comments and audit docs.
+    Markdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -71,8 +74,21 @@ struct ScanArgs {
     format: Format,
 
     /// Write the report to this file instead of stdout.
-    #[arg(long)]
+    #[arg(long, short)]
     output: Option<PathBuf>,
+
+    /// Suppress findings recorded in this baseline file.
+    #[arg(long, conflicts_with = "write_baseline")]
+    baseline: Option<PathBuf>,
+
+    /// Record current findings as a baseline file and exit 0.
+    #[arg(long)]
+    write_baseline: Option<PathBuf>,
+
+    /// Exclude paths matching this pattern (repeatable; glob with */?
+    /// or substring). Also read from `.pqcignore` in the scan root.
+    #[arg(long = "exclude")]
+    excludes: Vec<String>,
 
     /// Findings at or above this level make the exit code non-zero.
     #[arg(long, value_enum, default_value_t = FailOn::Vulnerable)]
@@ -91,23 +107,41 @@ impl Default for ScanArgs {
             output: None,
             fail_on: FailOn::Vulnerable,
             include_tests: false,
+            baseline: None,
+            write_baseline: None,
+            excludes: Vec::new(),
         }
     }
 }
 
 fn run(args: ScanArgs) -> Result<ExitCode> {
-    let result = scanner::scan(
+    let mut result = scanner::scan(
         &args.path,
         ScanOptions {
             include_tests: args.include_tests,
+            excludes: args.excludes.clone(),
         },
     )?;
+
+    if let Some(path) = &args.write_baseline {
+        let count = baseline::write_baseline(&result, path)?;
+        eprintln!(
+            "pqc-ast: wrote baseline with {count} entries to {}",
+            path.display()
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(path) = &args.baseline {
+        let suppressed = baseline::apply_baseline(&mut result, path)?;
+        eprintln!("pqc-ast: {suppressed} findings suppressed by baseline");
+    }
 
     let rendered = match args.format {
         Format::Text => report::render_text(&result),
         Format::Json => report::render_json(&result),
         Format::Sarif => report::render_sarif(&result),
         Format::Cbom => report::render_cbom(&result),
+        Format::Markdown => report::render_markdown(&result),
     };
 
     match &args.output {

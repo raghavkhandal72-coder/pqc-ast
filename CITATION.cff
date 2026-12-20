@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "pqc-ast"
-abstract: "Tree-sitter AST scanner that inventories quantum-vulnerable and weak cryptography in Rust, Python, JavaScript/TypeScript, and Go source code, emitting text, JSON, SARIF 2.1.0, and CycloneDX 1.6 CBOM reports with migration guidance."
+abstract: "Tree-sitter AST scanner that inventories quantum-vulnerable and weak cryptography in Rust, Python, JavaScript/TypeScript, Go, Java, and C# source code, emitting text, JSON, SARIF 2.1.0, CycloneDX 1.6 CBOM, and Markdown reports with migration guidance."
 authors:
   - given-names: RAGHAV
     family-names: KHANDAL
@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/raghavkhandal72-coder/pqc-ast"
 url: "https://github.com/raghavkhandal72-coder/pqc-ast"
 license: MIT
-version: 0.1.0
+version: 0.2.0
 keywords:
   - post-quantum-cryptography
   - pqc

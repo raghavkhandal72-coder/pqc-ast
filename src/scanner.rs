@@ -6,7 +6,7 @@
 //! not a finding — but this is identifier matching, not dataflow analysis
 //! (see the README's limitations section).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +36,8 @@ pub enum SourceLanguage {
     JavaScript,
     TypeScript,
     Go,
+    Java,
+    CSharp,
 }
 
 impl SourceLanguage {
@@ -46,6 +48,8 @@ impl SourceLanguage {
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
             Self::Go => "go",
+            Self::Java => "java",
+            Self::CSharp => "csharp",
         }
     }
 
@@ -57,6 +61,8 @@ impl SourceLanguage {
             "js" | "mjs" | "cjs" | "jsx" => Self::JavaScript,
             "ts" | "mts" | "cts" | "tsx" => Self::TypeScript,
             "go" => Self::Go,
+            "java" => Self::Java,
+            "cs" => Self::CSharp,
             _ => return None,
         })
     }
@@ -74,6 +80,8 @@ impl SourceLanguage {
                 }
             }
             Self::Go => tree_sitter_go::LANGUAGE.into(),
+            Self::Java => tree_sitter_java::LANGUAGE.into(),
+            Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         }
     }
 }
@@ -91,8 +99,22 @@ pub struct Finding {
     pub matched_text: String,
     pub snippet: String,
     pub guidance: String,
+    /// Extracted parameter detail where the line names one, e.g.
+    /// `RSA-1024`, `ML-KEM-512`, `secp256r1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
     #[serde(skip)]
     pub rule: &'static Rule,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrationPriority {
+    pub algorithm: &'static str,
+    pub classification: Classification,
+    pub findings: usize,
+    /// Severity-weighted score (critical=10, high=7, medium=4, low=2).
+    pub score: usize,
+    pub guidance: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -103,6 +125,83 @@ pub struct Summary {
     pub post_quantum: usize,
     pub strong: usize,
     pub by_algorithm: BTreeMap<&'static str, usize>,
+    pub by_severity: BTreeMap<&'static str, usize>,
+    pub by_language: BTreeMap<&'static str, usize>,
+    pub files_with_findings: usize,
+    /// Share of findings already post-quantum or strong classical, 0-100.
+    /// 100 when there are no findings at all.
+    pub quantum_readiness_percent: usize,
+    /// Quantum-vulnerable + weak algorithms ranked by severity-weighted
+    /// finding count: migrate from the top.
+    pub migration_priority: Vec<MigrationPriority>,
+}
+
+/// Recompute the summary for a finding set (also used after baseline
+/// suppression removes findings).
+pub fn summarize(findings: &[Finding]) -> Summary {
+    let mut summary = Summary {
+        total: findings.len(),
+        ..Summary::default()
+    };
+    let mut files = BTreeSet::new();
+    let mut priority: BTreeMap<&'static str, (Classification, usize, usize, String)> =
+        BTreeMap::new();
+    for finding in findings {
+        match finding.classification {
+            Classification::QuantumVulnerable => summary.quantum_vulnerable += 1,
+            Classification::Weak => summary.weak += 1,
+            Classification::PostQuantum => summary.post_quantum += 1,
+            Classification::Strong => summary.strong += 1,
+        }
+        *summary.by_algorithm.entry(finding.algorithm).or_default() += 1;
+        *summary
+            .by_severity
+            .entry(finding.severity.as_str())
+            .or_default() += 1;
+        *summary.by_language.entry(finding.language).or_default() += 1;
+        files.insert(&finding.file);
+        if matches!(
+            finding.classification,
+            Classification::QuantumVulnerable | Classification::Weak
+        ) {
+            let weight = match finding.severity {
+                Severity::Critical => 10,
+                Severity::High => 7,
+                Severity::Medium => 4,
+                Severity::Low => 2,
+                Severity::Info => 0,
+            };
+            let entry = priority.entry(finding.algorithm).or_insert_with(|| {
+                (
+                    finding.classification,
+                    0,
+                    0,
+                    finding.rule.guidance.to_owned(),
+                )
+            });
+            entry.1 += 1;
+            entry.2 += weight;
+        }
+    }
+    summary.files_with_findings = files.len();
+    summary.quantum_readiness_percent = ((summary.post_quantum + summary.strong) * 100)
+        .checked_div(summary.total)
+        .unwrap_or(100);
+    let mut ranked: Vec<MigrationPriority> = priority
+        .into_iter()
+        .map(
+            |(algorithm, (classification, count, score, guidance))| MigrationPriority {
+                algorithm,
+                classification,
+                findings: count,
+                score,
+                guidance,
+            },
+        )
+        .collect();
+    ranked.sort_by(|a, b| b.score.cmp(&a.score).then(a.algorithm.cmp(b.algorithm)));
+    summary.migration_priority = ranked;
+    summary
 }
 
 #[derive(Debug)]
@@ -112,17 +211,27 @@ pub struct ScanResult {
     pub files_skipped: usize,
     pub findings: Vec<Finding>,
     pub summary: Summary,
+    pub suppressed_by_baseline: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     pub include_tests: bool,
+    /// Extra exclude patterns (in addition to `.pqcignore` in the scan
+    /// root): a pattern with `*`/`?` is a glob matched against the
+    /// root-relative path; otherwise it matches as a substring.
+    pub excludes: Vec<String>,
 }
 
 /// Scan a file or directory tree.
 pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
     if !root.exists() {
         bail!("path does not exist: {}", root.display());
+    }
+
+    let mut excludes = options.excludes.clone();
+    if root.is_dir() {
+        excludes.extend(load_pqcignore(root));
     }
 
     let mut files = Vec::new();
@@ -132,7 +241,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
             files.push(root.to_path_buf());
         }
     } else {
-        collect_files(root, options.include_tests, &mut files)?;
+        collect_files(root, root, options.include_tests, &excludes, &mut files)?;
     }
     files.sort();
 
@@ -159,19 +268,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
         (&a.file, a.line, a.column, a.rule_id).cmp(&(&b.file, b.line, b.column, b.rule_id))
     });
 
-    let mut summary = Summary {
-        total: findings.len(),
-        ..Summary::default()
-    };
-    for finding in &findings {
-        match finding.classification {
-            Classification::QuantumVulnerable => summary.quantum_vulnerable += 1,
-            Classification::Weak => summary.weak += 1,
-            Classification::PostQuantum => summary.post_quantum += 1,
-            Classification::Strong => summary.strong += 1,
-        }
-        *summary.by_algorithm.entry(finding.algorithm).or_default() += 1;
-    }
+    let summary = summarize(&findings);
 
     Ok(ScanResult {
         root: root.display().to_string(),
@@ -179,10 +276,17 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
         files_skipped,
         findings,
         summary,
+        suppressed_by_baseline: 0,
     })
 }
 
-fn collect_files(dir: &Path, include_tests: bool, out: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_files(
+    root: &Path,
+    dir: &Path,
+    include_tests: bool,
+    excludes: &[String],
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
     let entries =
         fs::read_dir(dir).with_context(|| format!("failed to read directory {}", dir.display()))?;
     let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
@@ -200,6 +304,14 @@ fn collect_files(dir: &Path, include_tests: bool, out: &mut Vec<PathBuf>) -> Res
         if file_type.is_symlink() {
             continue;
         }
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if is_excluded(&relative, excludes) {
+            continue;
+        }
         if file_type.is_dir() {
             if SKIP_DIRS.contains(&name.as_str())
                 || name.starts_with('.')
@@ -207,7 +319,7 @@ fn collect_files(dir: &Path, include_tests: bool, out: &mut Vec<PathBuf>) -> Res
             {
                 continue;
             }
-            collect_files(&path, include_tests, out)?;
+            collect_files(root, &path, include_tests, excludes, out)?;
         } else if file_type.is_file()
             && SourceLanguage::from_path(&path).is_some()
             && (include_tests || !is_test_file(&name))
@@ -216,6 +328,64 @@ fn collect_files(dir: &Path, include_tests: bool, out: &mut Vec<PathBuf>) -> Res
         }
     }
     Ok(())
+}
+
+/// Read `.pqcignore` from the scan root: one pattern per line, `#`
+/// comments and blank lines ignored (same pattern syntax as `--exclude`).
+fn load_pqcignore(root: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(root.join(".pqcignore")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_excluded(relative_path: &str, excludes: &[String]) -> bool {
+    excludes.iter().any(|pattern| {
+        let pattern = pattern.trim_matches('/');
+        if pattern.contains('*') || pattern.contains('?') {
+            glob_match(pattern, relative_path)
+                || glob_match(
+                    pattern,
+                    relative_path.rsplit('/').next().unwrap_or(relative_path),
+                )
+        } else {
+            relative_path == pattern
+                || relative_path.starts_with(&format!("{pattern}/"))
+                || relative_path.contains(pattern)
+        }
+    })
+}
+
+/// Minimal glob matcher: `*` matches any run (including `/`), `?` one char.
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    // Classic two-pointer wildcard match with backtracking on `*`.
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut retry) = (None::<usize>, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            retry = ti;
+            pi += 1;
+        } else if let Some(star_pi) = star {
+            pi = star_pi + 1;
+            retry += 1;
+            ti = retry;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 fn is_test_file(name: &str) -> bool {
@@ -269,6 +439,13 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> Result<Option<Vec
                     // One finding per rule per line: `rsa.RsaKeyPair`
                     // on one line is one RSA usage, not two.
                     if seen.insert((line, rule.id)) {
+                        let snippet_text = snippet(&lines, start.row);
+                        let (parameter, extra_guidance) =
+                            extract_parameter(rule.algorithm, token, &snippet_text);
+                        let mut guidance = rule.guidance.to_owned();
+                        if let Some(extra) = extra_guidance {
+                            guidance = format!("{guidance} {extra}");
+                        }
                         findings.push(Finding {
                             rule_id: rule.id,
                             algorithm: rule.algorithm,
@@ -279,8 +456,9 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> Result<Option<Vec
                             column: start.column + 1,
                             language: language.as_str(),
                             matched_text: token.to_owned(),
-                            snippet: snippet(&lines, start.row),
-                            guidance: rule.guidance.to_owned(),
+                            snippet: snippet_text,
+                            guidance,
+                            parameter,
                             rule,
                         });
                     }
@@ -294,6 +472,49 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> Result<Option<Vec
 
     downgrade_hybrid_classical(&mut findings);
     Ok(Some(findings))
+}
+
+/// Pull a parameter size/name out of the finding's line where one is
+/// named: RSA modulus sizes, ML-KEM parameter sets, EC curve names.
+/// Returns the parameter label plus extra guidance for undersized choices.
+fn extract_parameter(
+    algorithm: &str,
+    token: &str,
+    snippet: &str,
+) -> (Option<String>, Option<String>) {
+    let numbers: Vec<u32> = snippet
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    match algorithm {
+        "RSA" => {
+            for size in [512, 1024, 2048, 3072, 4096] {
+                if numbers.contains(&size) {
+                    let extra = (size < 2048).then(|| {
+                        format!(
+                            "RSA-{size} is also classically undersized (<2048 bits): treat as urgent."
+                        )
+                    });
+                    return (Some(format!("RSA-{size}")), extra);
+                }
+            }
+            (None, None)
+        }
+        "ML-KEM" => {
+            let haystack = format!("{token} {snippet}").to_ascii_lowercase();
+            for size in [512, 768, 1024] {
+                if haystack.contains(&size.to_string()) {
+                    let extra = (size == 512).then(|| {
+                        "ML-KEM-512 is the lowest parameter set: prefer ML-KEM-768.".into()
+                    });
+                    return (Some(format!("ML-KEM-{size}")), extra);
+                }
+            }
+            (None, None)
+        }
+        "EC (NIST curve)" => (Some(token.to_owned()), None),
+        _ => (None, None),
+    }
 }
 
 /// X25519/ECDH next to ML-KEM in the same file is probably a hybrid key
@@ -318,7 +539,7 @@ fn downgrade_hybrid_classical(findings: &mut [Finding]) {
 }
 
 /// Node kinds whose text can name an algorithm: identifiers of every
-/// flavour across the five grammars, plus string-literal contents (so
+/// flavour across the grammars, plus string-literal contents (so
 /// `createHash("sha1")` and `Cipher.getInstance("DES")` are caught).
 /// String *container* kinds are excluded where a content child exists, to
 /// avoid double-reporting; Go's string literals are leaves, so they are
@@ -336,6 +557,8 @@ fn is_inspectable(kind: &str) -> bool {
             | "string_fragment"
             | "interpreted_string_literal"
             | "raw_string_literal"
+            | "string_literal_content"
+            | "verbatim_string_literal"
     )
 }
 
@@ -390,6 +613,38 @@ mod tests {
             Some(SourceLanguage::TypeScript)
         );
         assert_eq!(SourceLanguage::from_path(Path::new("a.md")), None);
+        assert_eq!(
+            SourceLanguage::from_path(Path::new("Crypto.java")),
+            Some(SourceLanguage::Java)
+        );
+        assert_eq!(
+            SourceLanguage::from_path(Path::new("Crypto.cs")),
+            Some(SourceLanguage::CSharp)
+        );
+    }
+
+    #[test]
+    fn exclude_patterns_match() {
+        assert!(is_excluded("src/legacy/crypto.rs", &["legacy".into()]));
+        assert!(is_excluded("src/a.gen.rs", &["*.gen.rs".into()]));
+        assert!(is_excluded("vendor/x.py", &["vendor/".into()]));
+        assert!(!is_excluded("src/crypto.rs", &["legacy".into()]));
+        assert!(glob_match("src/*/crypto.??", "src/a/crypto.rs"));
+        assert!(!glob_match("*.py", "src/crypto.rs"));
+    }
+
+    #[test]
+    fn parameter_extraction() {
+        let (param, extra) = extract_parameter("RSA", "rsa", "key_size=1024");
+        assert_eq!(param.as_deref(), Some("RSA-1024"));
+        assert!(extra.is_some());
+        let (param, extra) = extract_parameter("RSA", "rsa", "key_size=4096");
+        assert_eq!(param.as_deref(), Some("RSA-4096"));
+        assert!(extra.is_none());
+        let (param, extra) = extract_parameter("ML-KEM", "ML-KEM-512", "");
+        assert_eq!(param.as_deref(), Some("ML-KEM-512"));
+        assert!(extra.is_some());
+        assert_eq!(extract_parameter("MD5", "md5", "md5(data)").0, None);
     }
 
     #[test]

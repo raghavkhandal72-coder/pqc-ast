@@ -162,6 +162,31 @@ pub const RULES: &[Rule] = &[
         primitive: "key-agree",
         oid: Some("1.2.840.113549.1.3.1"),
     },
+    Rule {
+        id: "PQC008",
+        algorithm: "EC (NIST curve)",
+        classification: QuantumVulnerable,
+        severity: High,
+        patterns: &[
+            "secp256r1", "secp384r1", "secp521r1", "secp256k1", "prime256v1", "nistp256",
+            "nistp384", "nistp521", "p256", "p384", "p521",
+        ],
+        guidance: "NIST-curve EC (ECDSA/ECDH) is quantum-vulnerable: migrate signatures to \
+                   ML-DSA (FIPS 204) and key agreement to hybrid X25519+ML-KEM-768.",
+        primitive: "key-agree",
+        oid: None,
+    },
+    Rule {
+        id: "PQC009",
+        algorithm: "X448",
+        classification: QuantumVulnerable,
+        severity: Medium,
+        patterns: &["x448", "curve448"],
+        guidance: "X448 alone is classical-only: combine key agreement with ML-KEM-768 in a \
+                   hybrid exchange during transition.",
+        primitive: "key-agree",
+        oid: Some("1.3.101.111"),
+    },
     // ---- Weak -----------------------------------------------------------
     Rule {
         id: "PQC101",
@@ -221,6 +246,37 @@ pub const RULES: &[Rule] = &[
         patterns: &["aes128"],
         guidance: "Prefer AES-256: Grover's algorithm roughly halves symmetric security, \
                    leaving AES-128 with a ~64-bit quantum margin.",
+        primitive: "block-cipher",
+        oid: None,
+    },
+    Rule {
+        id: "PQC107",
+        algorithm: "ECB mode",
+        classification: Weak,
+        severity: High,
+        patterns: &["ecb"],
+        guidance: "ECB mode leaks plaintext patterns: use an AEAD mode such as AES-256-GCM or \
+                   ChaCha20-Poly1305.",
+        primitive: "block-cipher",
+        oid: None,
+    },
+    Rule {
+        id: "PQC108",
+        algorithm: "MD4",
+        classification: Weak,
+        severity: High,
+        patterns: &["md4"],
+        guidance: "Replace MD4 with SHA-256 or SHA-384; for password hashing use Argon2id.",
+        primitive: "hash",
+        oid: None,
+    },
+    Rule {
+        id: "PQC109",
+        algorithm: "Blowfish",
+        classification: Weak,
+        severity: Medium,
+        patterns: &["blowfish"],
+        guidance: "Replace Blowfish (64-bit block, Sweet32) with AES-256-GCM or ChaCha20-Poly1305.",
         primitive: "block-cipher",
         oid: None,
     },
@@ -327,6 +383,27 @@ pub const RULES: &[Rule] = &[
         primitive: "ae",
         oid: None,
     },
+    Rule {
+        id: "PQC307",
+        algorithm: "Argon2",
+        classification: Strong,
+        severity: Info,
+        patterns: &["argon2", "argon2id"],
+        guidance: "Argon2id is the recommended password hash; tune memory/time cost to current guidance.",
+        primitive: "kdf",
+        oid: None,
+    },
+    Rule {
+        id: "PQC308",
+        algorithm: "BLAKE3",
+        classification: Strong,
+        severity: Info,
+        patterns: &["blake3"],
+        guidance: "BLAKE3 is quantum-resistant at current margins; no migration needed.",
+        primitive: "hash",
+        oid: None,
+    },
+
 ];
 
 /// Split a token into lowercase segments: on non-alphanumeric separators,
@@ -451,6 +528,14 @@ mod tests {
         assert_eq!(algorithm("DiffieHellman"), Some("Diffie-Hellman"));
         assert_eq!(algorithm("sphincsplus"), None); // segment is sphincsplus, not sphincs
         assert_eq!(algorithm("SphincsPlus"), Some("SLH-DSA"));
+        assert_eq!(algorithm("SECP256R1"), Some("EC (NIST curve)"));
+        assert_eq!(algorithm("prime256v1"), Some("EC (NIST curve)"));
+        assert_eq!(algorithm("x448"), Some("X448"));
+        assert_eq!(algorithm("AES/ECB/PKCS5Padding"), Some("ECB mode"));
+        assert_eq!(algorithm("md4"), Some("MD4"));
+        assert_eq!(algorithm("Blowfish"), Some("Blowfish"));
+        assert_eq!(algorithm("argon2id"), Some("Argon2"));
+        assert_eq!(algorithm("blake3"), Some("BLAKE3"));
     }
 
     #[test]

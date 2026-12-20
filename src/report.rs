@@ -34,7 +34,10 @@ pub fn render_text(result: &ScanResult) -> String {
             finding.column,
             finding.classification.as_str(),
             finding.severity.as_str(),
-            finding.algorithm,
+            match &finding.parameter {
+                Some(param) => format!("{} [{param}]", finding.algorithm),
+                None => finding.algorithm.to_owned(),
+            },
             finding.rule_id,
             finding.snippet
         );
@@ -52,6 +55,28 @@ pub fn render_text(result: &ScanResult) -> String {
         "\nSummary: {} findings — {} quantum-vulnerable, {} weak, {} post-quantum, {} strong",
         s.total, s.quantum_vulnerable, s.weak, s.post_quantum, s.strong
     );
+    if result.suppressed_by_baseline > 0 {
+        let _ = writeln!(
+            out,
+            "Suppressed by baseline: {}",
+            result.suppressed_by_baseline
+        );
+    }
+    let _ = writeln!(
+        out,
+        "Quantum readiness: {}% of findings are post-quantum or strong classical",
+        s.quantum_readiness_percent
+    );
+    if !s.migration_priority.is_empty() {
+        let _ = writeln!(out, "Migration priority (severity-weighted):");
+        for item in &s.migration_priority {
+            let _ = writeln!(
+                out,
+                "  {:<18} {:>2} findings  score {}",
+                item.algorithm, item.findings, item.score
+            );
+        }
+    }
     if !s.by_algorithm.is_empty() {
         let inventory: Vec<String> = s
             .by_algorithm
@@ -63,6 +88,88 @@ pub fn render_text(result: &ScanResult) -> String {
     out
 }
 
+/// Markdown report for PR comments / audit docs: summary table,
+/// migration-priority ranking, then findings grouped by file.
+pub fn render_markdown(result: &ScanResult) -> String {
+    let s = &result.summary;
+    let mut out = String::new();
+    let _ = writeln!(out, "# pqc-ast crypto inventory\n");
+    let _ = writeln!(
+        out,
+        "Scan of `{}` — {} files scanned, {} skipped{}.\n",
+        result.root,
+        result.files_scanned,
+        result.files_skipped,
+        if result.suppressed_by_baseline > 0 {
+            format!(", {} suppressed by baseline", result.suppressed_by_baseline)
+        } else {
+            String::new()
+        }
+    );
+    let _ = writeln!(out, "| Classification | Findings |");
+    let _ = writeln!(out, "| --- | ---: |");
+    let _ = writeln!(out, "| Quantum-vulnerable | {} |", s.quantum_vulnerable);
+    let _ = writeln!(out, "| Weak | {} |", s.weak);
+    let _ = writeln!(out, "| Post-quantum | {} |", s.post_quantum);
+    let _ = writeln!(out, "| Strong classical | {} |", s.strong);
+    let _ = writeln!(out, "| **Total** | **{}** |", s.total);
+    let _ = writeln!(
+        out,
+        "\n**Quantum readiness:** {}% of findings are post-quantum or strong classical.\n",
+        s.quantum_readiness_percent
+    );
+
+    if !s.migration_priority.is_empty() {
+        let _ = writeln!(out, "## Migration priority\n");
+        let _ = writeln!(
+            out,
+            "| # | Algorithm | Class | Findings | Score | Migration |"
+        );
+        let _ = writeln!(out, "| ---: | --- | --- | ---: | ---: | --- |");
+        for (i, item) in s.migration_priority.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} | {} |",
+                i + 1,
+                item.algorithm,
+                item.classification.as_str(),
+                item.findings,
+                item.score,
+                item.guidance.replace('|', "\\|")
+            );
+        }
+        out.push('\n');
+    }
+
+    if !result.findings.is_empty() {
+        let _ = writeln!(out, "## Findings\n");
+        let mut current_file = "";
+        for finding in &result.findings {
+            if finding.file != current_file {
+                current_file = &finding.file;
+                let _ = writeln!(out, "### `{current_file}`\n");
+                let _ = writeln!(out, "| Line | Algorithm | Class | Severity | Snippet |");
+                let _ = writeln!(out, "| ---: | --- | --- | --- | --- |");
+            }
+            let algorithm = match &finding.parameter {
+                Some(param) => format!("{} [{param}]", finding.algorithm),
+                None => finding.algorithm.to_owned(),
+            };
+            let _ = writeln!(
+                out,
+                "| {} | {} ({}) | {} | {} | `{}` |",
+                finding.line,
+                algorithm,
+                finding.rule_id,
+                finding.classification.as_str(),
+                finding.severity.as_str(),
+                finding.snippet.replace('|', "\\|").replace('`', "'")
+            );
+        }
+    }
+    out
+}
+
 pub fn render_json(result: &ScanResult) -> String {
     let value = json!({
         "tool": TOOL_NAME,
@@ -70,6 +177,7 @@ pub fn render_json(result: &ScanResult) -> String {
         "root": result.root,
         "filesScanned": result.files_scanned,
         "filesSkipped": result.files_skipped,
+        "suppressedByBaseline": result.suppressed_by_baseline,
         "summary": result.summary,
         "findings": result.findings,
     });
@@ -286,7 +394,7 @@ fn rfc3339_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scanner::Summary;
+    use crate::scanner::summarize;
 
     fn empty_result() -> ScanResult {
         ScanResult {
@@ -294,7 +402,8 @@ mod tests {
             files_scanned: 0,
             files_skipped: 0,
             findings: Vec::new(),
-            summary: Summary::default(),
+            summary: summarize(&[]),
+            suppressed_by_baseline: 0,
         }
     }
 
@@ -322,6 +431,14 @@ mod tests {
         assert_eq!(driver["name"], "pqc-ast");
         assert_eq!(driver["rules"].as_array().unwrap().len(), RULES.len());
         assert!(value["runs"][0]["results"].is_array());
+    }
+
+    #[test]
+    fn markdown_report_has_tables() {
+        let md = render_markdown(&empty_result());
+        assert!(md.contains("# pqc-ast crypto inventory"));
+        assert!(md.contains("| Quantum-vulnerable | 0 |"));
+        assert!(md.contains("Quantum readiness:** 100%"));
     }
 
     #[test]

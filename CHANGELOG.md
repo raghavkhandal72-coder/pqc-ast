@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Java and C# grammars (7 languages total) with vulnerable/clean fixtures.
+- 7 new rules (30 total): EC NIST curves, X448, ECB mode, MD4, Blowfish,
+  Argon2, BLAKE3.
+- Parameter extraction: RSA modulus, ML-KEM parameter set, and EC curve
+  names from the finding's line (`RSA-1024` gets an urgent note).
+- Baseline files: `--write-baseline` / `--baseline` with line-independent
+  fingerprints, so CI fails only on new findings.
+- `--exclude` patterns (repeatable, glob or substring) and `.pqcignore`.
+- Markdown report format (`--format markdown`) for PR comments/audits.
+- Summary statistics: by severity/language, files with findings,
+  quantum-readiness percentage, severity-weighted migration-priority
+  ranking. `-o` short flag for `--output`.
 - Repository polish: release/scorecard/CodeQL workflows, architecture docs,
   examples, logo, `CITATION.cff`, and community health files.
 

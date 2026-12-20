@@ -1,14 +1,14 @@
 # Architecture
 
-`pqc-ast` is a single Rust binary (~1,400 lines) that parses source code
+`pqc-ast` is a single Rust binary that parses source code
 with tree-sitter grammars, matches identifiers against a crypto rule
-table, and renders the findings as text, JSON, SARIF 2.1.0, or a
+table, and renders the findings as text, JSON, SARIF 2.1.0, Markdown, or a
 CycloneDX 1.6 CBOM (Cryptography Bill of Materials).
 
 ```
-paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBOM
+paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBOM / Markdown
           │           │
-          │           └─ 23 rules: quantum-vulnerable + weak, with
+          │           └─ 30 rules: quantum-vulnerable + weak, with
           │              migration guidance and severity logic
           └─ tree-sitter parse per language; identifier extraction
              from AST nodes (never comments, never raw text grep)
@@ -21,14 +21,15 @@ paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBO
 | `src/main.rs` | CLI (clap): `scan` subcommand, format/output/`--fail-on` handling, exit codes. |
 | `src/scanner.rs` | Filesystem walking, language detection by extension, tree-sitter parsing, identifier extraction with file/line locations. |
 | `src/rules.rs` | The rule table and segment-aware identifier matching; severity classification (quantum-vulnerable vs weak) and hybrid downgrade logic. |
-| `src/report.rs` | Renderers: human text, JSON, SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM inventory. |
+| `src/report.rs` | Renderers: human text, JSON, SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM inventory, Markdown. |
+| `src/baseline.rs` | Baseline write/apply: line-independent FNV fingerprints grandfather known findings. |
 
 ## How scanning works
 
 1. **Walk** the given path, skipping VCS/build directories; test files are
    excluded unless `--include-tests` is passed.
 2. **Parse** each supported file (Rust, Python, JavaScript, TypeScript/TSX,
-   Go) with its real tree-sitter grammar. Files that fail to parse are
+   Go, Java, C#) with its real tree-sitter grammar. Files that fail to parse are
    reported, not silently skipped.
 3. **Extract identifiers** from AST nodes — function names, type names,
    imports, member expressions. Comments and string contents are not
@@ -53,6 +54,8 @@ paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBO
   code-scanning alerts on the exact lines.
 - **CycloneDX 1.6 CBOM** — one `cryptographic-asset` component per
   distinct algorithm found, for crypto inventory / compliance workflows.
+- **Markdown** — summary + migration-priority tables and findings by file,
+  for PR comments and audit docs.
 
 ## Design decisions and trade-offs
 
@@ -64,12 +67,13 @@ paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBO
 - **Inventory first.** The CBOM output exists because migration starts
   with knowing what you have; `--fail-on never` supports audit-only runs
   that should not break CI.
-- **No parameter-size analysis.** `rsa.generate_private_key(key_size=…)`
-  is flagged as RSA regardless of size — for quantum vulnerability the
-  algorithm is the problem, not the key length.
-- **Five languages, done well.** Rust/Python/JS/TS/Go cover most agent
-  and service code; adding a language means a grammar crate plus
-  vulnerable/clean fixtures (see CONTRIBUTING).
+- **Line-local parameter extraction.** RSA modulus / ML-KEM parameter
+  set / curve names are read from the finding's own line; no dataflow.
+- **Seven languages.** Rust/Python/JS/TS/Go/Java/C#; adding a language
+  means a grammar crate plus vulnerable/clean fixtures (see CONTRIBUTING).
+- **Baselines over suppression comments.** Grandfathering lives in one
+  reviewable JSON file with line-independent fingerprints, not scattered
+  `// pqc-ignore` comments.
 - **Single static binary.** No runtime, no network, no telemetry — safe
   to run in locked-down CI.
 

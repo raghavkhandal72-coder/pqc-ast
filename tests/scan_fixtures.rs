@@ -49,7 +49,7 @@ fn algorithms_for<'a>(report: &'a Value, language: &str) -> Vec<&'a str> {
 fn detects_vulnerable_crypto_in_every_language() {
     let (output, report) = run_json("vulnerable", "json");
     assert!(output.status.success());
-    assert_eq!(report["filesScanned"], 5);
+    assert_eq!(report["filesScanned"], 7);
 
     let rust = algorithms_for(&report, "rust");
     assert!(rust.contains(&"RSA"), "rust findings: {rust:?}");
@@ -81,6 +81,22 @@ fn detects_vulnerable_crypto_in_every_language() {
     assert!(go.contains(&"ECDSA"), "go findings: {go:?}");
     assert!(go.contains(&"DSA"), "go findings: {go:?}");
     assert!(go.contains(&"SHA-1"), "go findings: {go:?}");
+
+    let java = algorithms_for(&report, "java");
+    assert!(java.contains(&"RSA"), "java findings: {java:?}");
+    assert!(java.contains(&"MD5"), "java findings: {java:?}");
+    assert!(java.contains(&"DES"), "java findings: {java:?}");
+    assert!(java.contains(&"Blowfish"), "java findings: {java:?}");
+
+    let csharp = algorithms_for(&report, "csharp");
+    assert!(csharp.contains(&"RSA"), "csharp findings: {csharp:?}");
+    assert!(csharp.contains(&"ECDSA"), "csharp findings: {csharp:?}");
+    assert!(
+        csharp.contains(&"EC (NIST curve)"),
+        "csharp findings: {csharp:?}"
+    );
+    assert!(csharp.contains(&"SHA-1"), "csharp findings: {csharp:?}");
+    assert!(csharp.contains(&"DES"), "csharp findings: {csharp:?}");
 
     // Every finding carries location + guidance.
     for finding in report["findings"].as_array().unwrap() {

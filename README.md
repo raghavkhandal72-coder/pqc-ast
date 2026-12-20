@@ -7,8 +7,8 @@
 **Inventory the cryptography in your codebase — before you have to migrate it blind.**
 
 A tree-sitter AST scanner that finds quantum-vulnerable and weak crypto in
-Rust, Python, JavaScript/TypeScript, and Go source, and emits text, JSON,
-SARIF, and CycloneDX CBOM reports with concrete migration guidance.
+Rust, Python, JavaScript/TypeScript, Go, Java, and C# source, and emits text,
+JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidance.
 
 [![CI](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml/badge.svg)](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/raghavkhandal72-coder/pqc-ast/badge)](https://securityscorecards.dev/viewer/?uri=github.com/raghavkhandal72-coder/pqc-ast)
@@ -44,13 +44,17 @@ it to:
 pqc-ast scan .                                  # text report
 pqc-ast scan . --format cbom -o cbom.json       # CycloneDX 1.6 CBOM
 pqc-ast scan . --format sarif -o results.sarif  # GitHub Code Scanning
+pqc-ast scan . --format markdown -o report.md   # PR-comment-ready report
 ```
 
 | | |
 | --- | --- |
 | 🌳 **AST, not grep** | Identifier, type, property, and string-literal nodes only — comments never produce findings, and `description` doesn't match DES. |
-| 🧬 **23 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, X25519-only, Ed25519, DSA, DH), weak (SHA-1, MD5, DES, 3DES, RC4, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305). |
-| 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON and text. |
+| 🧬 **30 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
+| 📐 **Parameter extraction** | Key sizes and parameter sets named on the finding's line are reported (`RSA-1024`, `ML-KEM-512`, `secp256r1`); undersized RSA gets an urgent note. |
+| 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
+| 🎯 **Migration priority** | Severity-weighted ranking of what to migrate first, plus a quantum-readiness percentage, in text/JSON/Markdown output. |
+| 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON, Markdown, and text. |
 | 🧭 **Migration guidance** | Every finding says where to go: RSA → ML-KEM/ML-DSA, X25519 → hybrid X25519+ML-KEM-768, SHA-1 → SHA-256, … |
 | 🤝 **Hybrid-aware** | X25519/ECDH severity drops when ML-KEM appears in the same file — probably already hybrid; the finding stays so you verify the combiner. |
 | 🚦 **CI-ready** | `--fail-on vulnerable\|weak\|never` with exit codes 0/1/2. Skip logic for `target/`, `node_modules/`, `vendor/`, test code, binaries, and >2 MB files. |
@@ -113,11 +117,11 @@ pqc-ast scan /path/to/your/repo --format cbom --output cbom.json
 ## 🎬 See it scan
 
 Real output from scanning this repo's own vulnerable fixtures
-(`tests/fixtures/vulnerable`, one file per language), trimmed:
+(`tests/fixtures/vulnerable`, one file per language — 7 files, 41 findings), trimmed:
 
 ```text
 $ pqc-ast scan tests/fixtures/vulnerable --include-tests
-pqc-ast scan of tests/fixtures/vulnerable (5 files scanned, 0 skipped)
+pqc-ast scan of tests/fixtures/vulnerable (7 files scanned, 0 skipped)
 
 crypto.go
   7:2  [quantum-vulnerable/critical] RSA (PQC001) — "crypto/rsa"
@@ -138,8 +142,13 @@ crypto.rs
       → X25519 alone is classical-only: combine it with ML-KEM-768 in a hybrid
         key exchange (e.g. X25519MLKEM768) so the session stays secure if either holds.
 
-Summary: 28 findings — 16 quantum-vulnerable, 12 weak, 0 post-quantum, 0 strong
-Crypto inventory: DES×1, DSA×2, Diffie-Hellman×2, ECDH×1, ECDSA×3, MD5×5, RC4×1, RSA×7, SHA-1×5, X25519×1
+Summary: 41 findings — 23 quantum-vulnerable, 18 weak, 0 post-quantum, 0 strong
+Quantum readiness: 0% of findings are post-quantum or strong classical
+Migration priority (severity-weighted):
+  RSA                10 findings  score 100
+  MD5                 7 findings  score 49
+  SHA-1               6 findings  score 42
+Crypto inventory: Blowfish×1, DES×3, DSA×2, Diffie-Hellman×2, EC (NIST curve)×3, ECDH×3, ECDSA×4, MD5×7, RC4×1, RSA×10, SHA-1×6, X25519×1
 (exit code 1)
 ```
 
@@ -168,14 +177,15 @@ And the CBOM it emits (one `cryptographic-asset` component per algorithm):
 
 ```mermaid
 flowchart LR
-    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go]
-    B --> C[Match AST nodes<br/>against 23 rules]
+    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go · Java · C#]
+    B --> C[Match AST nodes<br/>against 30 rules]
     C --> D[Dedupe per file/line/rule<br/>hybrid-aware severity]
     D --> E{Report}
     E --> F[Text]
     E --> G[JSON]
     E --> H[SARIF 2.1.0]
     E --> I[CycloneDX 1.6 CBOM]
+    E --> J[Markdown]
 ```
 
 1. **Walk** with `std::fs`, skipping `target/`, `node_modules/`, `.git/`,
@@ -198,17 +208,22 @@ flowchart LR
 | PQC005 | Ed25519 | quantum-vulnerable | high | ML-DSA / SLH-DSA |
 | PQC006 | DSA | quantum-vulnerable | high | ML-DSA |
 | PQC007 | Diffie-Hellman | quantum-vulnerable | high | Hybrid X25519+ML-KEM-768 |
+| PQC008 | EC (NIST curve) | quantum-vulnerable | high | ML-DSA / hybrid X25519+ML-KEM-768 |
+| PQC009 | X448 | quantum-vulnerable | medium | Add ML-KEM-768 (hybrid) |
 | PQC101 | SHA-1 | weak | high | SHA-256/384 |
 | PQC102 | MD5 | weak | high | SHA-256/384 (Argon2id for passwords) |
 | PQC103 | 3DES | weak | medium | AES-256-GCM / ChaCha20-Poly1305 |
 | PQC104 | DES | weak | high | AES-256-GCM / ChaCha20-Poly1305 |
 | PQC105 | RC4 | weak | high | AES-256-GCM / ChaCha20-Poly1305 |
 | PQC106 | AES-128 | weak | medium | AES-256 (Grover margin) |
+| PQC107 | ECB mode | weak | high | AEAD (AES-256-GCM / ChaCha20-Poly1305) |
+| PQC108 | MD4 | weak | high | SHA-256/384 (Argon2id for passwords) |
+| PQC109 | Blowfish | weak | medium | AES-256-GCM / ChaCha20-Poly1305 |
 | PQC201 | ML-KEM / Kyber | post-quantum | info | Prefer ML-KEM-768+, hybrid during transition |
 | PQC202 | ML-DSA / Dilithium | post-quantum | info | Prefer ML-DSA-65+ |
 | PQC203 | SLH-DSA / SPHINCS+ | post-quantum | info | — |
 | PQC204 | FN-DSA / Falcon | post-quantum | info | Track FIPS 206 |
-| PQC301–306 | AES-256, SHA-256/384/512, (X)ChaCha20-Poly1305 | strong | info | No migration needed |
+| PQC301–308 | AES-256, SHA-256/384/512, (X)ChaCha20-Poly1305, Argon2, BLAKE3 | strong | info | No migration needed |
 
 ## ⚖️ How it compares
 
@@ -218,7 +233,7 @@ flowchart LR
 | TLS/SSH endpoint scanners | ❌ live endpoints only | ✅ negotiated suites | ⚠️ varies |
 | Dependency SBOM | ⚠️ packages, not usage | ❌ | ✅ CycloneDX/SPDX |
 | Manual spreadsheet | ✅ once | ✅ | ❌ stale immediately |
-| **pqc-ast** | ✅ AST-level | ✅ 23 rules + guidance | ✅ CBOM + SARIF |
+| **pqc-ast** | ✅ AST-level | ✅ 30 rules + guidance | ✅ CBOM + SARIF |
 
 These are complements, not competitors: endpoint scanning sees what's
 negotiated on the wire, SBOMs see dependencies, and `pqc-ast` sees what your
@@ -227,14 +242,29 @@ own code names. A full inventory uses all three.
 ## 🛠️ CLI reference
 
 ```text
-pqc-ast scan [PATH] [--format text|json|sarif|cbom] [--output FILE]
+pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--fail-on vulnerable|weak|never] [--include-tests]
+                    [--exclude PATTERN]... [--baseline FILE | --write-baseline FILE]
 ```
 
 - `PATH` defaults to `.`; running bare `pqc-ast` scans `.` as text.
 - `--fail-on` defaults to `vulnerable`.
 - Exit codes: `0` clean (or `--fail-on never`), `1` threshold met,
   `2` scan error.
+- `--exclude PATTERN` (repeatable): glob (`*`/`?`) or substring matched
+  against root-relative paths. A `.pqcignore` file in the scan root takes
+  the same patterns, one per line (`#` comments allowed).
+- `--write-baseline FILE` records current findings and exits 0;
+  `--baseline FILE` suppresses them later. Fingerprints cover
+  rule + file + matched text + snippet (not line numbers), so unrelated
+  edits don't resurrect grandfathered findings — but editing the flagged
+  line itself does, deliberately.
+- Summary statistics (JSON `summary`, text, Markdown): counts by
+  classification/severity/language/algorithm, files with findings,
+  `quantum_readiness_percent` (share of findings already post-quantum or
+  strong classical), and `migration_priority` — vulnerable/weak
+  algorithms ranked by severity-weighted score (critical=10, high=7,
+  medium=4, low=2).
 
 ## ⚠️ Honest limitations
 
@@ -249,10 +279,12 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom] [--output FILE]
   Scanning this repo flags its own rule table.
 - **X25519 is flagged classical-only**, not "broken" — and the scanner can't
   prove a hybrid combiner is correct, only notice ML-KEM nearby.
-- **Parameter sizes aren't checked**: RSA-1024 vs RSA-4096 and ML-KEM-512
-  vs ML-KEM-768 report as the same algorithm; the snippet lets a human judge.
-- Languages: Rust, Python, JavaScript/TypeScript, Go. Java, C/C++, and C#
-  are natural next grammars.
+- **Parameter extraction is line-local**: RSA modulus / ML-KEM parameter
+  set / curve name are read from the finding's own line only
+  (`rsa.initialize(1024)` → `RSA-1024`); sizes set on other lines or via
+  variables aren't resolved.
+- Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#. C/C++ and
+  PHP are natural next grammars.
 
 ## ❓ FAQ
 
@@ -274,9 +306,11 @@ No network calls at all. Your source never leaves the machine.
 
 ## 🗺️ Roadmap
 
-- [ ] Java, C/C++, and C# grammars
-- [ ] Parameter-size extraction (RSA key size, ML-KEM parameter set)
-- [ ] Baseline file to grandfather existing findings in CI
+- [x] Java and C# grammars
+- [x] Parameter-size extraction (RSA key size, ML-KEM parameter set)
+- [x] Baseline file to grandfather existing findings in CI
+- [ ] C/C++ and PHP grammars
+- [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
 - [ ] Prebuilt release binaries (CI already builds them on version tags)
 
 Ideas and votes welcome in [issues](https://github.com/raghavkhandal72-coder/pqc-ast/issues).

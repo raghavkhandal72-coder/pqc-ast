@@ -35,8 +35,12 @@ main.go
   5:2  [quantum-vulnerable/high] ECDSA (PQC002) — "crypto/ecdsa"
   8:2  [weak/high] SHA-1 (PQC101) — "crypto/sha1"
 
-Summary: 17 findings — 11 quantum-vulnerable, 6 weak, 0 post-quantum, 0 strong
-Crypto inventory: DES×2, ECDH×3, ECDSA×2, MD5×2, RSA×5, SHA-1×2, X25519×1
+Summary: 20 findings — 14 quantum-vulnerable, 6 weak, 0 post-quantum, 0 strong
+Quantum readiness: 0% of findings are post-quantum or strong classical
+Migration priority (severity-weighted):
+  RSA                 5 findings  score 50
+  …
+Crypto inventory: DES×2, EC (NIST curve)×3, ECDH×3, ECDSA×2, MD5×2, RSA×5, SHA-1×2, X25519×1
 ```
 
 Exit code is `1` because quantum-vulnerable crypto was found
@@ -53,6 +57,13 @@ pqc-ast scan examples/vulnerable-app --format sarif --output results.sarif
 
 # Inventory-only run that never fails CI
 pqc-ast scan examples/vulnerable-app --fail-on never
+
+# Markdown report for a PR comment
+pqc-ast scan examples/vulnerable-app --format markdown -o report.md
+
+# Grandfather today's findings; CI then fails only on new crypto
+pqc-ast scan . --write-baseline baseline.json
+pqc-ast scan . --baseline baseline.json --fail-on weak
 ```
 
 Note what is *not* flagged: comments mentioning crypto, and identifiers
