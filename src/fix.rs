@@ -67,6 +67,13 @@ pub fn suggested_fix(algorithm: &str, language: &str) -> Option<String> {
              var hybridSecret = Combine(x25519Shared, shared); // X25519MLKEM768"
                 .into(),
         ),
+        (FixKind::KeyExchange, "swift") => (
+            "//",
+            "import CryptoKit // Apple platforms: negotiate X25519MLKEM768 where available\n\
+             let (ciphertext, shared) = try mlKem768.encapsulate(peerPublicKey)\n\
+             let hybridSecret = combine(x25519Shared, shared) // hybrid KEM, FIPS 203"
+                .into(),
+        ),
         (FixKind::KeyExchange, _) => (
             "//",
             "const { ciphertext, shared } = await mlKem768.encapsulate(peerPublicKey);\n\
@@ -102,6 +109,12 @@ pub fn suggested_fix(algorithm: &str, language: &str) -> Option<String> {
             "//",
             "var signature = MlDsa65.Sign(signingKey, message); // FIPS 204\n\
              MlDsa65.Verify(verifyingKey, message, signature);"
+                .into(),
+        ),
+        (FixKind::Signature, "swift") => (
+            "//",
+            "let signature = try mlDsa65.sign(signingKey, message) // FIPS 204\n\
+             try mlDsa65.verify(verifyingKey, message, signature)"
                 .into(),
         ),
         (FixKind::Signature, _) => (
@@ -150,6 +163,13 @@ pub fn suggested_fix(algorithm: &str, language: &str) -> Option<String> {
              aes.Encrypt(nonce, plaintext, ciphertext, tag);"
                 .into(),
         ),
+        (FixKind::Symmetric, "swift") => (
+            "//",
+            "import CryptoKit\n\
+             let sealed = try AES.GCM.seal(plaintext, using: key256) // AES-256-GCM AEAD\n\
+             // or ChaChaPoly.seal(plaintext, using: key)"
+                .into(),
+        ),
         (FixKind::Symmetric, _) => (
             "//",
             "const cipher = createCipheriv(\"aes-256-gcm\", key, nonce); // AEAD\n\
@@ -186,6 +206,13 @@ pub fn suggested_fix(algorithm: &str, language: &str) -> Option<String> {
              // passwords: Argon2id via a vetted library, unique salt"
                 .into(),
         ),
+        (FixKind::Hash, "swift") => (
+            "//",
+            "import CryptoKit\n\
+             let digest = SHA256.hash(data: data) // replaces CC_MD5 / CC_SHA1\n\
+             // passwords: Argon2id via a vetted library, unique salt"
+                .into(),
+        ),
         (FixKind::Hash, _) => (
             "//",
             "const digest = createHash(\"sha256\").update(data).digest();\n\
@@ -212,6 +239,7 @@ mod tests {
             "go",
             "java",
             "csharp",
+            "swift",
         ] {
             let fix = suggested_fix("ECDH", lang).unwrap();
             assert!(
