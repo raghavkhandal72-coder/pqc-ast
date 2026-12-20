@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Kotlin support + GitHub Action
+- Kotlin (`.kt`/`.kts`, tree-sitter-kotlin-ng grammar): 11th language.
+  JCA string algorithms detected (MessageDigest MD5/SHA-1, Cipher
+  DES/RC4, KeyPairGenerator RSA/EC) plus new rule PQC115 for
+  deterministic `SecureRandom.setSeed`. Clean Kotlin control
+  (SHA-256, AES-GCM, unseeded SecureRandom) produces no weak findings.
+- Root `action.yml` composite GitHub Action: downloads the release
+  binary, verifies SHA-256 against `SHA256SUMS`, runs a SARIF scan;
+  example workflow with `codeql-action/upload-sarif` in
+  `docs/GITHUB_ACTIONS.md` (not on Marketplace yet).
+
+### Added — auto-fix patch mode
+- `pqc-ast scan --fix-patch <out.patch>`: unified diff of mechanically
+  safe weak-hash → SHA-256 swaps only (exact known call shapes across
+  Python/JS/TS/Go/Java/C/C++/Swift/C#); all other findings are
+  guidance-only and counted, never guessed. Verified end-to-end:
+  fixture patch passes `git apply --check`, applies, and rescan shows
+  MD5/SHA-1 findings gone while RSA remains. Digest-length change is
+  called out in the patch header.
+
 ### Changed — pre-commit hook
 - `.pre-commit-hooks.yaml`: `entry`/`args` split (`pqc-ast scan` +
   `[., --fail-on, vulnerable]`) so consumer `args:` overrides work

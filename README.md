@@ -7,7 +7,7 @@
 **Inventory the cryptography in your codebase — before you have to migrate it blind.**
 
 A tree-sitter AST scanner that finds quantum-vulnerable and weak crypto in
-Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, and Swift source (10 languages), plus LLVM IR, and emits text,
+Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, Swift, and Kotlin source (11 languages), plus LLVM IR, and emits text,
 JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidance.
 
 [![CI](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml/badge.svg)](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml)
@@ -53,7 +53,7 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 | | |
 | --- | --- |
 | 🌳 **AST, not grep** | Identifier, type, property, and string-literal nodes only — comments never produce findings, and `description` doesn't match DES. |
-| 🧬 **40 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
+| 🧬 **41 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
 | 📐 **Parameter extraction** | Key sizes and parameter sets named on the finding's line are reported (`RSA-1024`, `ML-KEM-512`, `secp256r1`); undersized RSA gets an urgent note. |
 | 🔀 **PR diff-only mode** | `--diff origin/main` reports only findings on added/modified lines (untracked files count as new), so legacy codebases can gate PRs on new crypto without fixing history first. |
 | 🩹 **Migration snippets** | `--suggest-fix` attaches a language-specific hybrid-PQC guidance snippet to each finding (ML-KEM-768+X25519, ML-DSA, AES-256-GCM, SHA-256/Argon2id) in text/JSON/Markdown/SARIF. |
@@ -211,8 +211,8 @@ And the CBOM it emits (one `cryptographic-asset` component per algorithm):
 
 ```mermaid
 flowchart LR
-    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go · Java · C# · C/C++ · Swift (10 languages)]
-    B --> C[Match AST nodes<br/>against 40 rules]
+    A[Walk source tree] --> B[Parse with tree-sitter<br/>Rust · Python · JS/TS · Go · Java · C# · C/C++ · Swift · Kotlin (11 languages)]
+    B --> C[Match AST nodes<br/>against 41 rules]
     C --> D[Dedupe per file/line/rule<br/>hybrid-aware severity]
     D --> E{Report}
     E --> F[Text]
@@ -267,7 +267,7 @@ flowchart LR
 | TLS/SSH endpoint scanners | ❌ live endpoints only | ✅ negotiated suites | ⚠️ varies |
 | Dependency SBOM | ⚠️ packages, not usage | ❌ | ✅ CycloneDX/SPDX |
 | Manual spreadsheet | ✅ once | ✅ | ❌ stale immediately |
-| **pqc-ast** | ✅ AST-level | ✅ 40 rules + guidance | ✅ CBOM + SARIF |
+| **pqc-ast** | ✅ AST-level | ✅ 41 rules + guidance | ✅ CBOM + SARIF |
 
 These are complements, not competitors: endpoint scanning sees what's
 negotiated on the wire, SBOMs see dependencies, and `pqc-ast` sees what your
@@ -279,7 +279,7 @@ own code names. A full inventory uses all three.
 pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--fail-on vulnerable|weak|never] [--include-tests]
                     [--exclude PATTERN]... [--baseline FILE | --write-baseline FILE]
-                    [--diff REF] [--suggest-fix] [--binary FILE]
+                    [--diff REF] [--suggest-fix] [--fix-patch FILE] [--binary FILE]
                     [--llvm-ir FILE.ll] [--secret-pattern NAME]...
                     [--prove] [--attest-cbom FILE | --verify-attestation FILE]
                     [--inclusion-proof RELPATH] [--runtime-log FILE]
@@ -324,6 +324,16 @@ with stdin/stdout not a TTY it exits 2 with a clear message — use
   field: `suggested_fix`; also in text, Markdown, and SARIF properties.
   Snippets are guidance pseudocode, **not drop-in code** — library APIs,
   key management, and peer negotiation still need real engineering.
+- `--fix-patch FILE`: write a unified-diff auto-fix patch (apply with
+  `git apply`). Only *mechanically safe* replacements are patched:
+  exact weak-hash → SHA-256 call shapes (`hashlib.md5(`/`sha1(`,
+  `createHash("md5")`, Go `md5.New()`, Java
+  `MessageDigest.getInstance("MD5")`, C `EVP_md5()`, Swift
+  `Insecure.MD5`, C# `MD5.Create()`, and SHA-1 equivalents). Digest
+  length changes (16/20 → 32 bytes) — review stored/compared digests
+  and imports (Go `crypto/md5` → `crypto/sha256`). Everything else
+  (RSA, ECDH/ECDSA, DES/ECB, key sizes…) is guidance-only via
+  `--suggest-fix`, counted in the stderr summary, never guessed.
 - Summary statistics (JSON `summary`, text, Markdown): counts by
   classification/severity/language/algorithm, files with findings,
   `quantum_readiness_percent` (share of findings already post-quantum or
@@ -481,7 +491,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 79 tests by default, 84 with
+[docs/DESIGN.md](docs/DESIGN.md). 82 tests by default, 87 with
 `--features z3,zk`, all passing (`cargo test`).
 
 ## Verify a release
