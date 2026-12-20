@@ -17,9 +17,11 @@ JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidan
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Install](#-install) · [Quickstart](#-30-second-quickstart) · [Demo](#-see-it-scan) · [Rules](#-rules) · [Examples](examples/) · [Architecture](docs/ARCHITECTURE.md) · [FAQ](#-faq) · [Ecosystem](#-the-ecosystem)
+<img src="assets/demo.gif" alt="pqc-ast scanning a vulnerable app — real output" width="860">
 
 </div>
+
+[Install](#-install) · [Quickstart](#-30-second-quickstart) · [Demo](#-see-it-scan) · [Rules](#-rules) · [Examples](examples/) · [Architecture](docs/ARCHITECTURE.md) · [FAQ](#-faq) · [Ecosystem](#-the-ecosystem)
 
 ---
 
