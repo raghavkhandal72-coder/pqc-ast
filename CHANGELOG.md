@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — pre-commit hook
+- `.pre-commit-hooks.yaml`: `entry`/`args` split (`pqc-ast scan` +
+  `[., --fail-on, vulnerable]`) so consumer `args:` overrides work
+  cleanly; dropped `always_run` so the `files:` filter actually
+  gates runs; filter now covers all 10 languages (added C/C++ and
+  Swift extensions). Verified with real `pre-commit try-repo`:
+  RSA fixture fails (exit 1), clean fixture passes.
+
 ### Added — interactive TUI
 - `pqc-ast tui [PATH] [--include-tests]`: Codex-style dark 2-pane
   ratatui/crossterm UI — findings list + red/green vulnerable-vs-

@@ -1,12 +1,18 @@
 - id: pqc-ast
-  name: pqc-ast (quantum-vulnerable crypto scan)
+  name: pqc-ast (quantum-vulnerable / weak crypto scan)
   description: >-
-    Scan the repository for quantum-vulnerable and weak cryptography with
-    pqc-ast; fails the commit on quantum-vulnerable findings. Add
-    `--diff HEAD` via args to gate only on newly added lines, or
-    `--baseline baseline.json` to grandfather existing findings.
-  entry: pqc-ast scan . --fail-on vulnerable
+    Tree-sitter AST scan for quantum-vulnerable (RSA, ECDSA, ECDH,
+    X25519-only, DSA, DH) and weak (MD5, SHA-1, DES, 3DES, RC4)
+    cryptography across 10 languages. Fails the commit when findings
+    at or above --fail-on (default: vulnerable) are present. Override
+    args in your config, e.g. args: [., --fail-on, weak] or
+    args: [., --diff, HEAD, --fail-on, vulnerable] to gate only on
+    newly added lines, or add --baseline to grandfather old findings.
+  entry: pqc-ast scan
   language: rust
+  # pqc-ast takes a single scan root, not a file list, so the hook
+  # scans the repo root whenever a matching source file is staged.
   pass_filenames: false
-  always_run: true
-  files: \.(rs|py|pyi|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|cs)$
+  args: [., --fail-on, vulnerable]
+  files: \.(rs|py|pyi|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|cs|c|h|cpp|cxx|cc|hpp|swift)$
+  types: [file]

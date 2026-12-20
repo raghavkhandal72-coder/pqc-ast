@@ -101,15 +101,19 @@ arm64/x86_64, and Windows x86_64 archives (with `SHA256SUMS`) on the
 — download, verify the checksum, put the binary on your `PATH`. That is
 also the easiest way to use it in CI without a Rust toolchain.
 
-**As a pre-commit hook** (`.pre-commit-hooks.yaml` ships in this repo):
+**As a pre-commit hook** (`.pre-commit-hooks.yaml` ships in this repo;
+pre-commit builds it with Cargo, no manual install). It scans the repo
+root whenever a source file is staged and fails the commit on
+quantum-vulnerable findings (`--fail-on vulnerable`):
 
 ```yaml
 repos:
   - repo: https://github.com/raghavkhandal72-coder/pqc-ast
-    rev: v0.5.0
+    rev: main  # hook improvements land on main; pin the next release tag once cut (v0.5.0 has the older hook)
     hooks:
       - id: pqc-ast
-        # args: [--diff, HEAD]   # optional: gate only on new lines
+        # args: [., --fail-on, weak]        # also fail on weak crypto
+        # args: [., --diff, HEAD, --fail-on, vulnerable]  # new lines only
 ```
 
 More: [examples/](examples/) (a deliberately vulnerable multi-language
