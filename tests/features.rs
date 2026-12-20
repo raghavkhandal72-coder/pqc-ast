@@ -234,3 +234,182 @@ fn short_output_flag_writes_file() {
     assert!(Path::new(&out).exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn diff_mode_reports_only_new_lines() {
+    let repo = temp_dir("diff");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    // Legacy quantum-vulnerable code, committed long ago.
+    fs::write(
+        repo.join("legacy.py"),
+        "from Crypto.PublicKey import RSA\nkey = RSA.generate(2048)\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("app.py"),
+        "import hashlib\nhashlib.sha256(b'x')\n",
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "initial"]);
+
+    // Full scan sees the legacy RSA and fails.
+    let output = run(&["scan", repo.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+
+    // PR adds one new RSA line to app.py; legacy stays untouched.
+    fs::write(
+        repo.join("app.py"),
+        "import hashlib\nhashlib.sha256(b'x')\nfrom Crypto.PublicKey import RSA\n",
+    )
+    .unwrap();
+    let output = run(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--diff",
+        "HEAD",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "new RSA line must fail");
+    let report = json_stdout(&output);
+    assert_eq!(report["diffRef"], "HEAD");
+    assert!(report["filteredByDiff"].as_u64().unwrap() >= 1);
+    let files: Vec<&str> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert!(files.iter().all(|f| *f == "app.py"), "files: {files:?}");
+    assert!(report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["algorithm"] == "RSA" && f["line"] == 3));
+
+    // Revert the change: diff mode is clean even though legacy RSA exists.
+    git(&repo, &["checkout", "--", "app.py"]);
+    let output = run(&["scan", repo.to_str().unwrap(), "--diff", "HEAD"]);
+    assert!(output.status.success(), "no new lines, no failure");
+
+    // Untracked file counts as entirely added.
+    fs::write(repo.join("new.py"), "import hashlib\nhashlib.md5(b'x')\n").unwrap();
+    let output = run(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--diff",
+        "HEAD",
+        "--format",
+        "json",
+        "--fail-on",
+        "weak",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let report = json_stdout(&output);
+    assert!(report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["file"] == "new.py" && f["algorithm"] == "MD5"));
+
+    // Bad ref and non-git directory are clear errors (exit 2).
+    let output = run(&["scan", repo.to_str().unwrap(), "--diff", "no-such-ref"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not found"));
+    let plain = temp_dir("diff-nogit");
+    fs::write(plain.join("a.py"), "import hashlib\n").unwrap();
+    let output = run(&["scan", plain.to_str().unwrap(), "--diff", "HEAD"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("git repository"));
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&plain);
+}
+
+#[test]
+fn suggest_fix_attaches_language_snippets() {
+    let vulnerable = fixture_dir("vulnerable");
+    let output = run(&[
+        "scan",
+        vulnerable.to_str().unwrap(),
+        "--include-tests",
+        "--suggest-fix",
+        "--format",
+        "json",
+        "--fail-on",
+        "never",
+    ]);
+    assert!(output.status.success());
+    let report = json_stdout(&output);
+    let findings = report["findings"].as_array().unwrap();
+    let rsa_py = findings
+        .iter()
+        .find(|f| f["algorithm"] == "RSA" && f["language"] == "python")
+        .expect("python RSA finding");
+    let fix = rsa_py["suggested_fix"].as_str().expect("suggested_fix");
+    assert!(fix.contains("ml_kem_768"), "{fix}");
+    assert!(fix.contains("ml_dsa_65"), "{fix}");
+    assert!(fix.contains("not drop-in"), "{fix}");
+    let md5 = findings
+        .iter()
+        .find(|f| f["algorithm"] == "MD5")
+        .expect("MD5 finding");
+    assert!(md5["suggested_fix"].as_str().unwrap().contains("Argon2id"));
+
+    // Without the flag, no snippets are attached.
+    let output = run(&[
+        "scan",
+        vulnerable.to_str().unwrap(),
+        "--include-tests",
+        "--format",
+        "json",
+        "--fail-on",
+        "never",
+    ]);
+    let report = json_stdout(&output);
+    assert!(report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f.get("suggested_fix").is_none()));
+
+    // Text and Markdown render the snippets too.
+    let output = run(&[
+        "scan",
+        vulnerable.to_str().unwrap(),
+        "--include-tests",
+        "--suggest-fix",
+        "--fail-on",
+        "never",
+    ]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("guidance snippet (not drop-in"));
+    let output = run(&[
+        "scan",
+        vulnerable.to_str().unwrap(),
+        "--include-tests",
+        "--suggest-fix",
+        "--format",
+        "markdown",
+        "--fail-on",
+        "never",
+    ]);
+    let md = String::from_utf8(output.stdout).unwrap();
+    assert!(md.contains("## Suggested fixes"));
+}

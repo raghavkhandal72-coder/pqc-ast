@@ -125,6 +125,7 @@ mod tests {
             snippet: snippet.into(),
             guidance: rule.guidance.into(),
             parameter: None,
+            suggested_fix: None,
             rule,
         }
     }
@@ -153,6 +154,8 @@ mod tests {
             findings: vec![finding(3, "use rsa::RsaPrivateKey;")],
             summary: Summary::default(),
             suppressed_by_baseline: 0,
+            diff_ref: None,
+            filtered_by_diff: 0,
         };
         result.summary = summarize(&result.findings);
         assert_eq!(write_baseline(&result, &path).unwrap(), 1);

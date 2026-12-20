@@ -1,0 +1,12 @@
+- id: pqc-ast
+  name: pqc-ast (quantum-vulnerable crypto scan)
+  description: >-
+    Scan the repository for quantum-vulnerable and weak cryptography with
+    pqc-ast; fails the commit on quantum-vulnerable findings. Add
+    `--diff HEAD` via args to gate only on newly added lines, or
+    `--baseline baseline.json` to grandfather existing findings.
+  entry: pqc-ast scan . --fail-on vulnerable
+  language: rust
+  pass_filenames: false
+  always_run: true
+  files: \.(rs|py|pyi|js|mjs|cjs|jsx|ts|mts|cts|tsx|go|java|cs)$
