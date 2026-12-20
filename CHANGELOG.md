@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (round 4) — v0.4.0
+- Swift grammar (10 languages): CryptoKit/CommonCrypto/
+  Security.framework classical names via the rule table.
+- LLVM IR secret-taint analysis (`.ll` scan dispatch + `--llvm-ir`,
+  `--secret-pattern`): KyberSlash-class secret division (PQC401),
+  secret branch (PQC402), secret-indexed memory (PQC403), secret
+  select (PQC404), with taint paths. Intra-procedural, name-based
+  sources; verified on a real clang-generated fixture.
+- `--prove`: built-in DPLL SAT constraint prover (not Z3) over
+  extracted boolean facts; proves/refutes no-silent-downgrade and
+  nonce-never-reused with counterexamples + evidence lines.
+- `--attest-cbom` / `--verify-attestation` / `--inclusion-proof`:
+  SHA-256 Merkle hash-commitment attested CBOM (tamper-evident,
+  source-private; explicitly not zero-knowledge).
+- `ebpf/tls_uprobe.c` OpenSSL uprobe tracer (compile-verified with
+  clang -target bpf; not loaded by pqc-ast) + `--runtime-log`
+  static-vs-runtime correlation buckets.
+- 40 rules total; 70 tests.
+
 ### Added (round 3)
 - C and C++ grammars (9 languages total): OpenSSL/BoringSSL/SymCrypt/
   CNG/libsodium classical names via the rule table.
