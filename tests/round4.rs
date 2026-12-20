@@ -116,7 +116,7 @@ fn prover_refutes_downgrade_and_nonce_reuse() {
     );
     assert!(out.contains("REFUTED: AEAD nonce never reused"), "{out}");
     assert!(out.contains("counterexample"), "{out}");
-    assert!(out.contains("not Z3"), "{out}");
+    assert!(out.contains("DPLL") || out.contains("real Z3"), "{out}");
     // Refuted proof fails the gate when fail-on is not never.
     let (ok, _) = run(&[
         "scan",
