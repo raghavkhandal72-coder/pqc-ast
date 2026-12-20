@@ -19,7 +19,10 @@
  * point.
  *
  * Build:  cc -O2 -Wall -o loader loader.c
- * Run:    ./loader [path-to-binary-with-target_function]
+ * Run:    ./loader [--self-test]
+ *         --self-test prints PASS/FAIL lines per step and exits 0
+ *         only if map creation AND program load succeeded (used by
+ *         the ebpf-test CI job on a real kernel with sudo).
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -41,9 +44,45 @@ static long bpf(enum bpf_cmd cmd, union bpf_attr *attr) {
 
 __attribute__((noinline)) int target_function(int x) { return x + 1; }
 
+/* File offset of `addr` within /proc/self/exe, for perf_event_open
+ * uprobe config2 (must be a file offset, not a virtual address;
+ * matters for PIE binaries). Returns 0 if it cannot be resolved. */
+static uint64_t exe_file_offset(const void *addr) {
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n < 0)
+        return 0;
+    exe[n] = '\0';
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f)
+        return 0;
+    char line[8192];
+    uint64_t result = 0;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned long start, end, off;
+        char perms[8];
+        char path[4096] = {0};
+        if (sscanf(line, "%lx-%lx %7s %lx %*s %*s %4095[^\n]", &start, &end,
+                   perms, &off, path) < 5)
+            continue;
+        /* path may have leading spaces */
+        char *pp = path;
+        while (*pp == ' ')
+            pp++;
+        if (strcmp(pp, exe) != 0)
+            continue;
+        uintptr_t a = (uintptr_t)addr;
+        if (a >= start && a < end) {
+            result = (uint64_t)(a - start + off);
+            break;
+        }
+    }
+    fclose(f);
+    return result;
+}
+
 int main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    int self_test = (argc > 1 && strcmp(argv[1], "--self-test") == 0);
     printf("euid=%d\n", geteuid());
 
     /* 1. Create an array map. */
@@ -56,8 +95,12 @@ int main(int argc, char **argv) {
     long map_fd = bpf(BPF_MAP_CREATE, &map_attr);
     if (map_fd < 0) {
         printf("BPF_MAP_CREATE failed: errno=%d (%s)\n", errno, strerror(errno));
+        if (self_test)
+            printf("FAIL map-created\n");
     } else {
         printf("BPF_MAP_CREATE ok: fd=%ld\n", map_fd);
+        if (self_test)
+            printf("PASS map-created\n");
     }
 
     /* 2. Load a minimal kprobe program: r0 = 0; exit. */
@@ -81,8 +124,12 @@ int main(int argc, char **argv) {
         printf("BPF_PROG_LOAD failed: errno=%d (%s)\n", errno, strerror(errno));
         if (log_buf[0])
             printf("verifier log: %s\n", log_buf);
+        if (self_test)
+            printf("FAIL program-loaded\n");
     } else {
         printf("BPF_PROG_LOAD ok: fd=%ld\n", prog_fd);
+        if (self_test)
+            printf("PASS program-loaded\n");
     }
 
     /* 3. perf_event_open uprobe on target_function in /proc/self/exe.
@@ -102,23 +149,26 @@ int main(int argc, char **argv) {
         close(type_fd);
     }
     pe.config1 = (uint64_t)(uintptr_t)"/proc/self/exe";
-    pe.config2 = (uint64_t)(uintptr_t)&target_function; /* offset approx:
-        for PIE this must be the file offset; a real loader resolves
-        it from the ELF symbol table */
+    pe.config2 = exe_file_offset((const void *)&target_function);
     pe.sample_period = 1;
     pe.wakeup_events = 1;
     long pe_fd = syscall(SYS_perf_event_open, &pe, 0, -1, -1, PERF_FLAG_FD_CLOEXEC);
     if (pe_fd < 0) {
         printf("perf_event_open(uprobe) failed: errno=%d (%s)\n", errno,
                strerror(errno));
+        if (self_test)
+            printf("FAIL uprobe-attached\n");
     } else {
         printf("perf_event_open(uprobe) ok: fd=%ld\n", pe_fd);
         if (prog_fd >= 0) {
             if (ioctl((int)pe_fd, PERF_EVENT_IOC_SET_BPF, (int)prog_fd) < 0)
                 printf("PERF_EVENT_IOC_SET_BPF failed: errno=%d (%s)\n", errno,
                        strerror(errno));
-            else
-                printf("PERF_EVENT_IOC_SET_BPF ok — uprobe attached\n");
+            else {
+                printf("PERF_EVENT_IOC_SET_BPF ok \u2014 uprobe attached\n");
+                if (self_test)
+                    printf("PASS uprobe-attached\n");
+            }
         }
         ioctl((int)pe_fd, PERF_EVENT_IOC_ENABLE, 0);
         volatile int sink = target_function(41);
@@ -127,6 +177,8 @@ int main(int argc, char **argv) {
         close((int)pe_fd);
     }
 
+    if (self_test && map_fd >= 0 && prog_fd >= 0)
+        printf("PASS ebpf-self-test\n");
     if (map_fd >= 0)
         close((int)map_fd);
     if (prog_fd >= 0)

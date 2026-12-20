@@ -64,6 +64,19 @@ pqc-ast scan . --runtime-log events.jsonl
 # confirmed-at-runtime / static-only / runtime-only buckets
 ```
 
+## CI proof on a real kernel
+
+The `ebpf-test` job in `.github/workflows/ci.yml` runs on
+`ubuntu-latest` (which provides sudo): it compiles `tls_uprobe.c`
+with `clang -target bpf`, compiles `loader.c` plus a small
+OpenSSL-linked test program, then runs `sudo ./loader --self-test`
+and asserts `PASS map-created`, `PASS program-loaded`, and
+`PASS ebpf-self-test` in the output (uprobe attach is reported in
+the log either way). Once that job is green on GitHub, its public
+log is verifiable proof the loader works on a real Linux kernel.
+It has **not** been claimed green here — check the Actions tab for
+the current status.
+
 ## Honest limits
 
 - Compile-verified + loader included; **not loaded or run** in the
