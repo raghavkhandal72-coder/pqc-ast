@@ -20,6 +20,7 @@ mod rules;
 mod runtime;
 mod scanner;
 mod surfaces;
+mod zk;
 
 use std::fs;
 use std::path::PathBuf;
@@ -140,11 +141,28 @@ struct ScanArgs {
     #[arg(long = "secret-pattern")]
     secret_patterns: Vec<String>,
 
-    /// Run the constraint prover (built-in DPLL SAT over extracted
-    /// boolean facts — not Z3): prove or refute "no silent classical
-    /// downgrade" and "AEAD nonce never reused", with counterexamples.
+    /// Run the constraint prover: prove or refute "no silent
+    /// classical downgrade" and "AEAD nonce never reused", with
+    /// counterexamples. Solver: --solver auto|z3|dpll (real Z3 when
+    /// built with --features z3; bit-vector counter-wrap property
+    /// included).
     #[arg(long)]
     prove: bool,
+
+    /// Prover backend: auto (Z3 if compiled in, else DPLL), z3, dpll.
+    #[arg(long, value_name = "SOLVER", default_value = "auto")]
+    solver: String,
+
+    /// Write a real Groth16 ZK proof (arkworks BN254, MiMC Merkle
+    /// tree) that the private CBOM leaves hash to the public root,
+    /// without revealing leaves. Requires --features zk. JSON output
+    /// includes proof + verifying key + public root.
+    #[arg(long = "zk-attest")]
+    zk_attest: Option<PathBuf>,
+
+    /// Verify a --zk-attest JSON proof file. Requires --features zk.
+    #[arg(long = "zk-verify")]
+    zk_verify: Option<PathBuf>,
 
     /// Write a hash-commitment attested CBOM (Merkle root over
     /// per-file leaves; tamper-evident, NOT zero-knowledge) here.
@@ -184,6 +202,9 @@ impl Default for ScanArgs {
             llvm_ir: None,
             secret_patterns: Vec::new(),
             prove: false,
+            solver: "auto".to_string(),
+            zk_attest: None,
+            zk_verify: None,
             attest_cbom: None,
             verify_attestation: None,
             runtime_log: None,
@@ -293,9 +314,42 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
     let mut extra_sections = String::new();
     let mut proof_refuted = false;
     if args.prove {
-        let results = prover::prove_path(&args.path)?;
-        proof_refuted = results.iter().any(|r| !r.proven);
-        extra_sections.push_str(&prover::render(&results));
+        let kind = match args.solver.as_str() {
+            "auto" => prover::SolverKind::Auto,
+            "z3" => prover::SolverKind::Z3,
+            "dpll" => prover::SolverKind::Dpll,
+            other => anyhow::bail!("unknown --solver {other} (expected auto|z3|dpll)"),
+        };
+        let facts = prover::extract_facts(&args.path);
+        let report = prover::prove_with_solver(&facts, kind)?;
+        proof_refuted = report.results.iter().any(|r| !r.proven)
+            || report.bv.as_ref().is_some_and(|b| !b.proven);
+        extra_sections.push_str(&prover::render_report(&report));
+    }
+    if let Some(out_path) = &args.zk_attest {
+        let leaf_hashes = attest::build_leaves(&args.path, &result);
+        let leaves: Vec<String> = leaf_hashes.values().cloned().collect();
+        let json = zk::zk_attest(&leaves)?;
+        fs::write(out_path, &json)?;
+        eprintln!(
+            "pqc-ast: Groth16 ZK attestation written to {} ({} leaves; real ZK proof, not zkVM)",
+            out_path.display(),
+            leaves.len()
+        );
+    }
+    if let Some(proof_path) = &args.zk_verify {
+        let json = fs::read_to_string(proof_path)?;
+        let ok = zk::zk_verify(&json)?;
+        println!(
+            "zk attestation {}: {}",
+            proof_path.display(),
+            if ok { "VERIFIED (Groth16)" } else { "INVALID" }
+        );
+        return Ok(if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
     }
     if let Some(log_path) = &args.runtime_log {
         let log = fs::read_to_string(log_path)

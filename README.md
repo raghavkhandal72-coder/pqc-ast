@@ -57,9 +57,9 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 | 🩹 **Migration snippets** | `--suggest-fix` attaches a language-specific hybrid-PQC guidance snippet to each finding (ML-KEM-768+X25519, ML-DSA, AES-256-GCM, SHA-256/Argon2id) in text/JSON/Markdown/SARIF. |
 | 🧬 **Dataflow-lite** | Constant propagation (`ALGO = "RSA"`, `KEY_SIZE = 1024`), hybrid combiner check (combined vs uncombined), and a buffer/MTU overflow predictor vs ML-KEM-768/ML-DSA-65 sizes. Heuristics — see [docs/DESIGN.md](docs/DESIGN.md). |
 | 🗂️ **Non-code surfaces** | PEM cert/key OID scan, TLS/infra config scan, lockfile legacy-package inventory, SQL column sizes, and `--binary` embedded-crypto scan with source-vs-binary diff. |
-| 🕵️ **LLVM IR taint** | `.ll` files (or `--llvm-ir`) get KyberSlash-class secret-taint analysis: secret division/branch/indexed-memory sinks with taint paths. Intra-procedural, name-based sources — see DESIGN.md. |
-| ⚖️ **Constraint prover** | `--prove`: built-in DPLL SAT solver (not Z3) proves/refutes "no silent classical downgrade" and "AEAD nonce never reused" over extracted boolean facts, with counterexamples. |
-| 🔏 **Attested CBOM** | `--attest-cbom` writes a Merkle-root hash commitment over per-file leaves; `--verify-attestation` rescans and checks. Tamper-evident, source-private — **not** zero-knowledge. |
+| 🕵️ **LLVM IR taint** | `.ll` files (or `--llvm-ir`) get KyberSlash-class secret-taint analysis: secret division/branch/indexed-memory sinks with taint paths. Inter-procedural (summary fixpoint: caller secret → helper sink flagged), name-based sources — see DESIGN.md. |
+| ⚖️ **Constraint prover** | `--prove --solver auto\|z3\|dpll`: real Z3 (libz3, `--features z3`) proves/refutes "no silent classical downgrade" and "AEAD nonce never reused" plus a bit-vector nonce-counter-wrap property, with counterexamples; built-in DPLL fallback without the feature. |
+| 🔏 **Attested CBOM + ZK** | `--attest-cbom` Merkle hash commitment; `--zk-attest`/`--zk-verify` (`--features zk`) real Groth16 proof (arkworks BN254, MiMC Merkle root, 128-byte proof) of knowledge of private CBOM leaves — real ZK, **not** a zkVM; local trusted setup, see DESIGN.md. |
 | 📡 **Runtime correlation** | `--runtime-log` buckets algorithms into confirmed-at-runtime / static-only / runtime-only from TLS/OpenSSL/eBPF logs; `ebpf/tls_uprobe.c` is a compile-verified OpenSSL uprobe tracer. |
 | 🤖 **MCP server** | `pqc-ast --mcp` serves `pqc_scan` over stdio (protocol 2024-11-05) for Claude/Cursor — config below. |
 | 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
@@ -343,9 +343,12 @@ benchmark your own corpus.
   combining, domain separation, or `--suggest-fix` correctness.
 - False positives exist (see limitations); treat output as an audit
   starting point, not a compliance verdict.
-- The prover is a boolean abstraction with a built-in DPLL solver
-  (not Z3/SMT); the attested CBOM is a hash commitment (not a ZK
-  proof); the eBPF tracer is compile-verified, not loaded by pqc-ast.
+- The prover's facts are a boolean abstraction of source patterns
+  (real Z3 solving, heuristic extraction); the ZK attestation is
+  Groth16 over a MiMC root with a locally generated trusted setup
+  (not a zkVM, not a ceremony); the eBPF tracer is compile-verified
+  and its loader is included, but loading was blocked in the dev
+  sandbox (EPERM, seccomp) — validate on a privileged host.
   Exact scopes: docs/DESIGN.md.
 
 ## ⚠️ Honest limitations
@@ -393,8 +396,9 @@ No network calls at all. Your source never leaves the machine.
 - [x] PR diff-only mode (`--diff`) and `--suggest-fix` snippets
 - [x] Pre-commit hook (`.pre-commit-hooks.yaml`)
 - [x] C/C++ and Swift grammars
-- [x] LLVM IR secret-taint (KyberSlash class), DPLL constraint prover,
-  Merkle-attested CBOM, eBPF tracer + runtime correlation
+- [x] LLVM IR secret-taint (KyberSlash class, inter-procedural), real Z3
+  prover + DPLL fallback, Groth16 ZK-attested CBOM, eBPF tracer +
+  loader + runtime correlation
 - [ ] PHP grammar
 - [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
 - [ ] Prebuilt release binaries (CI already builds them on version tags)
@@ -449,5 +453,5 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 70 tests, all passing
-(`cargo test`).
+[docs/DESIGN.md](docs/DESIGN.md). 74 tests by default, 79 with
+`--features z3,zk`, all passing (`cargo test`).
