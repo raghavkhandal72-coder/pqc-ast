@@ -54,3 +54,13 @@ serde_json = "1"
 lto = true
 codegen-units = 1
 strip = true
+
+# cargo-binstall: matches .github/workflows/release.yml asset naming
+# (<name>-v<version>-<target>.tar.gz / .zip, binary at archive root).
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/pqc-ast-v{ version }-{ target }.{ archive-format }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

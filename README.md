@@ -504,3 +504,5 @@ release workflow. Verify a downloaded artifact before running it:
 gh attestation verify <artifact.tar.gz> --repo raghavkhandal72-coder/pqc-ast
 sha256sum --check SHA256SUMS
 ```
+
+`pqc-ast demo` runs a bundled vulnerable sample scan. Install also via `cargo binstall pqc-ast`, Docker (`docker build .`), or Nix (`nix build`) — Docker/Nix definitions are in-repo, verify locally. See docs/TROUBLESHOOTING.md for exit codes.
