@@ -7,13 +7,17 @@
 //! ```
 
 mod analysis;
+mod attest;
 mod baseline;
 mod binary;
 mod diff;
 mod fix;
+mod llvm;
 mod mcp;
+mod prover;
 mod report;
 mod rules;
+mod runtime;
 mod scanner;
 mod surfaces;
 
@@ -31,7 +35,7 @@ use scanner::ScanOptions;
     name = "pqc-ast",
     version,
     about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, or Markdown",
-    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, and C/C++. \
+    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, and Swift, plus LLVM IR secret-taint analysis. \
 It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak \
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
 strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration \
@@ -124,6 +128,43 @@ struct ScanArgs {
     /// constants and print a source-vs-binary diff section.
     #[arg(long)]
     binary: Option<PathBuf>,
+
+    /// Analyze this LLVM IR (.ll) file for KyberSlash-class
+    /// secret-taint sinks (secret division/branch/indexed memory).
+    /// `.ll` files inside the scan path are analyzed automatically.
+    #[arg(long = "llvm-ir")]
+    llvm_ir: Option<PathBuf>,
+
+    /// Extra secret-name substring for LLVM IR taint sources
+    /// (repeatable; extends the defaults).
+    #[arg(long = "secret-pattern")]
+    secret_patterns: Vec<String>,
+
+    /// Run the constraint prover (built-in DPLL SAT over extracted
+    /// boolean facts — not Z3): prove or refute "no silent classical
+    /// downgrade" and "AEAD nonce never reused", with counterexamples.
+    #[arg(long)]
+    prove: bool,
+
+    /// Write a hash-commitment attested CBOM (Merkle root over
+    /// per-file leaves; tamper-evident, NOT zero-knowledge) here.
+    #[arg(long = "attest-cbom")]
+    attest_cbom: Option<PathBuf>,
+
+    /// Verify this attestation file against a fresh scan of the
+    /// path; exit 0 on match, 1 on mismatch.
+    #[arg(long = "verify-attestation")]
+    verify_attestation: Option<PathBuf>,
+
+    /// Print a Merkle inclusion proof (JSON) for this scanned
+    /// relative file path, verifiable against the attestation root.
+    #[arg(long = "inclusion-proof")]
+    inclusion_proof: Option<String>,
+
+    /// Correlate static findings with algorithms observed in this
+    /// runtime log (TLS handshake / OpenSSL trace / eBPF JSON lines).
+    #[arg(long = "runtime-log")]
+    runtime_log: Option<PathBuf>,
 }
 
 impl Default for ScanArgs {
@@ -140,6 +181,13 @@ impl Default for ScanArgs {
             diff: None,
             suggest_fix: false,
             binary: None,
+            llvm_ir: None,
+            secret_patterns: Vec::new(),
+            prove: false,
+            attest_cbom: None,
+            verify_attestation: None,
+            runtime_log: None,
+            inclusion_proof: None,
         }
     }
 }
@@ -160,6 +208,19 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
             binary::binary_only_algorithms(&result.findings, &binary_findings);
         result.binary_path = Some(binary_path.display().to_string());
         result.findings.extend(binary_findings);
+        result.summary = scanner::summarize(&result.findings);
+    }
+
+    if let Some(ir_path) = &args.llvm_ir {
+        let ir = fs::read_to_string(ir_path)
+            .with_context(|| format!("failed to read LLVM IR {}", ir_path.display()))?;
+        let name = ir_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ir_path.display().to_string());
+        result
+            .findings
+            .extend(llvm::analyze_ir(&ir, &name, &args.secret_patterns));
         result.summary = scanner::summarize(&result.findings);
     }
 
@@ -186,6 +247,64 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
         eprintln!("pqc-ast: {suppressed} findings suppressed by baseline");
     }
 
+    if let Some(att_path) = &args.verify_attestation {
+        let att = attest::read_attestation(att_path)?;
+        let ok = attest::verify(&args.path, &result, &att);
+        println!(
+            "attestation {}: {} (root {})",
+            att_path.display(),
+            if ok {
+                "VERIFIED"
+            } else {
+                "MISMATCH — files or findings changed since attestation"
+            },
+            att.merkle_root
+        );
+        return Ok(if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    if let Some(out_path) = &args.attest_cbom {
+        let att = attest::attest(&args.path, &result, "default");
+        attest::write_attestation(&att, out_path)?;
+        eprintln!(
+            "pqc-ast: attested CBOM written to {} (Merkle root {}, {} leaves; hash commitment, not ZK)",
+            out_path.display(),
+            att.merkle_root,
+            att.leaves
+        );
+    }
+
+    if let Some(rel) = &args.inclusion_proof {
+        let leaf_hashes = attest::build_leaves(&args.path, &result);
+        let keys: Vec<&String> = leaf_hashes.keys().collect();
+        let leaves: Vec<String> = leaf_hashes.values().cloned().collect();
+        let Some(index) = keys.iter().position(|k| *k == rel) else {
+            anyhow::bail!("{rel} was not among the scanned files");
+        };
+        let proof = attest::inclusion_proof(&leaves, index).expect("index within leaves");
+        debug_assert!(attest::verify_inclusion(&proof));
+        println!("{}", serde_json::to_string_pretty(&proof)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut extra_sections = String::new();
+    let mut proof_refuted = false;
+    if args.prove {
+        let results = prover::prove_path(&args.path)?;
+        proof_refuted = results.iter().any(|r| !r.proven);
+        extra_sections.push_str(&prover::render(&results));
+    }
+    if let Some(log_path) = &args.runtime_log {
+        let log = fs::read_to_string(log_path)
+            .with_context(|| format!("failed to read runtime log {}", log_path.display()))?;
+        let observed = runtime::parse_runtime_log(&log);
+        let corr = runtime::correlate(&result.findings, &observed);
+        extra_sections.push_str(&runtime::render(&corr));
+    }
+
     let rendered = match args.format {
         Format::Text => report::render_text(&result),
         Format::Json => report::render_json(&result),
@@ -207,9 +326,12 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
                 path.display()
             );
         }
-        None => println!("{rendered}"),
+        None => println!("{rendered}{extra_sections}"),
     }
 
+    if proof_refuted && args.fail_on != FailOn::Never {
+        return Ok(ExitCode::from(1));
+    }
     let threshold_met = match args.fail_on {
         FailOn::Never => false,
         FailOn::Vulnerable => result.summary.quantum_vulnerable > 0,

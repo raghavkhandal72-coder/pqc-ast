@@ -7,7 +7,7 @@
 **Inventory the cryptography in your codebase — before you have to migrate it blind.**
 
 A tree-sitter AST scanner that finds quantum-vulnerable and weak crypto in
-Rust, Python, JavaScript/TypeScript, Go, Java, C#, and C/C++ source, and emits text,
+Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, and Swift source (10 languages), plus LLVM IR, and emits text,
 JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidance.
 
 [![CI](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml/badge.svg)](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml)
@@ -51,12 +51,16 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 | | |
 | --- | --- |
 | 🌳 **AST, not grep** | Identifier, type, property, and string-literal nodes only — comments never produce findings, and `description` doesn't match DES. |
-| 🧬 **36 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
+| 🧬 **40 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
 | 📐 **Parameter extraction** | Key sizes and parameter sets named on the finding's line are reported (`RSA-1024`, `ML-KEM-512`, `secp256r1`); undersized RSA gets an urgent note. |
 | 🔀 **PR diff-only mode** | `--diff origin/main` reports only findings on added/modified lines (untracked files count as new), so legacy codebases can gate PRs on new crypto without fixing history first. |
 | 🩹 **Migration snippets** | `--suggest-fix` attaches a language-specific hybrid-PQC guidance snippet to each finding (ML-KEM-768+X25519, ML-DSA, AES-256-GCM, SHA-256/Argon2id) in text/JSON/Markdown/SARIF. |
 | 🧬 **Dataflow-lite** | Constant propagation (`ALGO = "RSA"`, `KEY_SIZE = 1024`), hybrid combiner check (combined vs uncombined), and a buffer/MTU overflow predictor vs ML-KEM-768/ML-DSA-65 sizes. Heuristics — see [docs/DESIGN.md](docs/DESIGN.md). |
 | 🗂️ **Non-code surfaces** | PEM cert/key OID scan, TLS/infra config scan, lockfile legacy-package inventory, SQL column sizes, and `--binary` embedded-crypto scan with source-vs-binary diff. |
+| 🕵️ **LLVM IR taint** | `.ll` files (or `--llvm-ir`) get KyberSlash-class secret-taint analysis: secret division/branch/indexed-memory sinks with taint paths. Intra-procedural, name-based sources — see DESIGN.md. |
+| ⚖️ **Constraint prover** | `--prove`: built-in DPLL SAT solver (not Z3) proves/refutes "no silent classical downgrade" and "AEAD nonce never reused" over extracted boolean facts, with counterexamples. |
+| 🔏 **Attested CBOM** | `--attest-cbom` writes a Merkle-root hash commitment over per-file leaves; `--verify-attestation` rescans and checks. Tamper-evident, source-private — **not** zero-knowledge. |
+| 📡 **Runtime correlation** | `--runtime-log` buckets algorithms into confirmed-at-runtime / static-only / runtime-only from TLS/OpenSSL/eBPF logs; `ebpf/tls_uprobe.c` is a compile-verified OpenSSL uprobe tracer. |
 | 🤖 **MCP server** | `pqc-ast --mcp` serves `pqc_scan` over stdio (protocol 2024-11-05) for Claude/Cursor — config below. |
 | 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
 | 🎯 **Migration priority** | Severity-weighted ranking of what to migrate first, plus a quantum-readiness percentage, in text/JSON/Markdown output. |
@@ -262,7 +266,10 @@ own code names. A full inventory uses all three.
 pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--fail-on vulnerable|weak|never] [--include-tests]
                     [--exclude PATTERN]... [--baseline FILE | --write-baseline FILE]
-                    [--diff REF] [--suggest-fix]
+                    [--diff REF] [--suggest-fix] [--binary FILE]
+                    [--llvm-ir FILE.ll] [--secret-pattern NAME]...
+                    [--prove] [--attest-cbom FILE | --verify-attestation FILE]
+                    [--inclusion-proof RELPATH] [--runtime-log FILE]
 ```
 
 - `PATH` defaults to `.`; running bare `pqc-ast` scans `.` as text.
@@ -336,6 +343,10 @@ benchmark your own corpus.
   combining, domain separation, or `--suggest-fix` correctness.
 - False positives exist (see limitations); treat output as an audit
   starting point, not a compliance verdict.
+- The prover is a boolean abstraction with a built-in DPLL solver
+  (not Z3/SMT); the attested CBOM is a hash commitment (not a ZK
+  proof); the eBPF tracer is compile-verified, not loaded by pqc-ast.
+  Exact scopes: docs/DESIGN.md.
 
 ## ⚠️ Honest limitations
 
@@ -353,8 +364,8 @@ benchmark your own corpus.
 - **Parameter extraction is line-local plus constants**: sizes on the
   finding's line, or bound to a simple file-level constant
   (`KEY_SIZE = 1024`), are resolved; cross-file/computed values aren't.
-- Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#, C, C++.
-  PHP is a natural next grammar.
+- Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#, C, C++,
+  Swift, plus LLVM IR (`.ll`) taint analysis. PHP is a natural next grammar.
 
 ## ❓ FAQ
 
@@ -381,7 +392,9 @@ No network calls at all. Your source never leaves the machine.
 - [x] Baseline file to grandfather existing findings in CI
 - [x] PR diff-only mode (`--diff`) and `--suggest-fix` snippets
 - [x] Pre-commit hook (`.pre-commit-hooks.yaml`)
-- [x] C/C++ grammars
+- [x] C/C++ and Swift grammars
+- [x] LLVM IR secret-taint (KyberSlash class), DPLL constraint prover,
+  Merkle-attested CBOM, eBPF tracer + runtime correlation
 - [ ] PHP grammar
 - [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
 - [ ] Prebuilt release binaries (CI already builds them on version tags)
@@ -436,5 +449,5 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 48 tests, all passing
+[docs/DESIGN.md](docs/DESIGN.md). 70 tests, all passing
 (`cargo test`).
