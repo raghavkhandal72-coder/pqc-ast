@@ -1,6 +1,6 @@
 //! LLVM IR secret-taint analysis (KyberSlash class).
 //!
-//! A deliberately small, intra-procedural taint tracker over textual
+//! A deliberately small, inter-procedural taint tracker over textual
 //! LLVM IR (`.ll`). Secret sources are name-based: function arguments
 //! and SSA values whose names contain a secret pattern (default:
 //! `secret`, `sk`, `private`, `decaps`, `nonce`, `key_material`), plus
@@ -17,10 +17,14 @@
 //!   `select` usually lowers to a conditional move but is not
 //!   guaranteed constant-time on every target.
 //!
-//! Limits (see docs/DESIGN.md): intra-procedural only, name-based
-//! sources, no alias analysis, no inter-procedural propagation except
-//! the known-decaps call list. This is a lint with a taint path, not a
-//! constant-time proof.
+//! Inter-procedural: per-function summaries (which parameters reach
+//! a sink, which parameters taint the return value) are computed to
+//! a fixpoint, so a secret passed from a caller into a helper that
+//! divides by it is flagged with a cross-function taint path.
+//!
+//! Limits (see docs/DESIGN.md): name-based sources, no alias
+//! analysis, no points-to/heap taint, direct calls only. This is a
+//! lint with a taint path, not a constant-time proof.
 
 use std::collections::{HashMap, HashSet};
 
@@ -98,65 +102,149 @@ fn ssa_refs(text: &str) -> Vec<String> {
     out
 }
 
-/// Analyze one `.ll` source text. `extra_patterns` extend the defaults.
-pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Finding> {
-    let mut patterns: Vec<String> = DEFAULT_SECRET_PATTERNS
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    patterns.extend(extra_patterns.iter().cloned());
+#[derive(Debug, Clone)]
+struct IrFunction {
+    name: String,
+    params: Vec<String>,
+    /// (line_no, raw_line) body lines excluding define/closing brace.
+    body: Vec<(usize, String)>,
+}
 
-    let mut findings = Vec::new();
-    // Taint state resets per function (intra-procedural).
-    let mut tainted: HashSet<String> = HashSet::new();
-    // value -> human-readable taint origin chain (first hop only).
-    let mut origin: HashMap<String, String> = HashMap::new();
-    let mut in_function = false;
-    let mut function_name = String::new();
-
-    let lines: Vec<&str> = source.lines().collect();
-    for (idx, raw) in lines.iter().enumerate() {
-        let line_no = idx + 1;
+fn parse_functions(source: &str) -> Vec<IrFunction> {
+    let mut functions = Vec::new();
+    let mut current: Option<IrFunction> = None;
+    for (idx, raw) in source.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with(';') {
-            continue;
-        }
         if let Some(rest) = line.strip_prefix("define ") {
-            in_function = true;
-            tainted.clear();
-            origin.clear();
-            function_name = rest
+            let name = rest
                 .split('@')
                 .nth(1)
                 .and_then(|s| s.split('(').next())
                 .unwrap_or("?")
                 .trim()
+                .trim_matches('"')
                 .to_owned();
-            // Arguments: text inside the first parentheses.
-            if let (Some(open), Some(close)) = (rest.find('('), rest.rfind(')')) {
-                if close > open {
-                    for arg in ssa_refs(&rest[open..close]) {
-                        if is_secret_name(&arg, &patterns) {
-                            origin.insert(
-                                arg.clone(),
-                                format!("%{arg} (secret-named argument of @{function_name})"),
-                            );
-                            tainted.insert(arg);
+            // Parameter list: first '(' after the name to its match.
+            let params = match rest.find('(') {
+                Some(open) => {
+                    let mut depth = 0i32;
+                    let mut close = rest.len();
+                    for (i, c) in rest[open..].char_indices() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    close = open + i;
+                                    break;
+                                }
+                            }
+                            _ => {}
                         }
                     }
+                    ssa_refs(&rest[open..close])
                 }
-            }
+                None => Vec::new(),
+            };
+            current = Some(IrFunction {
+                name,
+                params,
+                body: Vec::new(),
+            });
             continue;
         }
         if line == "}" {
-            in_function = false;
+            if let Some(f) = current.take() {
+                functions.push(f);
+            }
             continue;
         }
-        if !in_function {
-            continue;
+        if let Some(f) = &mut current {
+            if !line.is_empty() && !line.starts_with(';') {
+                f.body.push((idx + 1, raw.to_owned()));
+            }
         }
+    }
+    functions
+}
 
-        // Split definition from instruction: `%x = opcode ...`
+/// Summary of one function: for each parameter index, the sink
+/// findings (rule_id, line, snippet) reached when only that
+/// parameter is tainted, and whether the return value is tainted.
+#[derive(Debug, Clone, Default)]
+struct Summary {
+    sinks_by_param: HashMap<usize, Vec<(String, usize, String)>>,
+    return_tainted_by_param: HashSet<usize>,
+}
+
+struct BodyResult {
+    findings: Vec<Finding>,
+    return_tainted: bool,
+}
+
+/// Parse a call instruction: callee name and argument SSA refs in
+/// order. Returns None for indirect calls.
+fn parse_call(instr: &str) -> Option<(String, Vec<String>)> {
+    let at = instr.find('@')?;
+    let rest = &instr[at + 1..];
+    let name_end = rest.find('(')?;
+    let name = rest[..name_end].trim().trim_matches('"').to_owned();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    // Argument refs: SSA refs inside the outermost parentheses,
+    // split at top-level commas so each argument contributes its
+    // first SSA ref (if any).
+    let args_text = &rest[name_end + 1..];
+    let mut args = Vec::new();
+    let mut depth = 0i32;
+    let mut current = String::new();
+    let mut parts = Vec::new();
+    for c in args_text.chars() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(c);
+    }
+    if !current.trim().is_empty() {
+        parts.push(current);
+    }
+    for part in parts {
+        args.push(ssa_refs(&part).into_iter().next().unwrap_or_default());
+    }
+    Some((name, args))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_body(
+    func: &IrFunction,
+    file: &str,
+    patterns: &[String],
+    initial_taint: &HashMap<String, String>,
+    name_sources: bool,
+    summaries: &HashMap<String, Summary>,
+    emit_call_sinks: bool,
+) -> BodyResult {
+    let mut findings = Vec::new();
+    let mut tainted: HashSet<String> = initial_taint.keys().cloned().collect();
+    let mut origin: HashMap<String, String> = initial_taint.clone();
+    let mut return_tainted = false;
+    let function_name = &func.name;
+
+    for (line_no, raw) in &func.body {
+        let line_no = *line_no;
+        let line = raw.trim();
         let (def, instr) = match line.split_once('=') {
             Some((lhs, rhs)) if lhs.trim().starts_with('%') => (
                 Some(
@@ -169,12 +257,34 @@ pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Fi
             ),
             _ => (None, line),
         };
-        let opcode = instr.split_whitespace().next().unwrap_or("");
-        let operands = ssa_refs(instr);
+        // `tail call`, `musttail call`, `call fastcc` etc.
+        let opcode_owned;
+        let instr_norm: &str = {
+            let mut s = instr;
+            for prefix in ["tail ", "musttail ", "notail "] {
+                if let Some(r) = s.strip_prefix(prefix) {
+                    s = r;
+                }
+            }
+            if s.starts_with("call ") || s == "call" {
+                opcode_owned = "call".to_string();
+                s
+            } else {
+                opcode_owned = s.split_whitespace().next().unwrap_or("").to_string();
+                s
+            }
+        };
+        let opcode = opcode_owned.as_str();
+        let operands = ssa_refs(instr_norm);
         let tainted_operands: Vec<&String> =
             operands.iter().filter(|o| tainted.contains(*o)).collect();
 
-        let report = |rule_id: &str, what: &str, findings: &mut Vec<Finding>| {
+        let report = |rule_id: &str,
+                      what: &str,
+                      at_line: usize,
+                      snippet: &str,
+                      extra_path: &str,
+                      findings: &mut Vec<Finding>| {
             let rule = rules::rule_by_id(rule_id);
             let path = tainted_operands
                 .iter()
@@ -185,16 +295,16 @@ pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Fi
             let mut finding = make_finding(
                 rule,
                 file,
-                line_no,
+                at_line,
                 raw.len() - raw.trim_start().len() + 1,
                 "llvm-ir",
                 opcode,
-                line.chars().take(160).collect(),
+                snippet.chars().take(160).collect(),
                 None,
             );
             finding.guidance = format!(
-                "{} Taint path: {} -> {what} in @{function_name}.",
-                rule.guidance, path
+                "{} Taint path: {}{} -> {what} in @{function_name}.",
+                rule.guidance, path, extra_path
             );
             findings.push(finding);
         };
@@ -204,57 +314,121 @@ pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Fi
                 report(
                     "PQC401",
                     &format!("{opcode} on secret operand"),
+                    line_no,
+                    line,
+                    "",
                     &mut findings,
                 );
             }
-            "br" if instr.starts_with("br i1") && !tainted_operands.is_empty() => {
-                report("PQC402", "conditional branch on secret", &mut findings);
+            "br" if instr_norm.starts_with("br i1") && !tainted_operands.is_empty() => {
+                report(
+                    "PQC402",
+                    "conditional branch on secret",
+                    line_no,
+                    line,
+                    "",
+                    &mut findings,
+                );
             }
             "getelementptr"
-                if tainted_operands.len() > 1
-                    || tainted_operands.iter().any(|o| {
-                        // The base pointer being tainted is not an index
-                        // leak; a tainted operand after the first is.
-                        operands.iter().position(|x| x == *o).is_some_and(|p| p > 0)
-                    }) =>
+                if tainted_operands
+                    .iter()
+                    .any(|o| operands.iter().position(|x| x == *o).is_some_and(|p| p > 0)) =>
             {
-                report("PQC403", "secret-indexed getelementptr", &mut findings);
+                report(
+                    "PQC403",
+                    "secret-indexed getelementptr",
+                    line_no,
+                    line,
+                    "",
+                    &mut findings,
+                );
             }
-            "load" | "store" if !tainted_operands.is_empty() && opcode == "store" => {
-                // Storing a secret value is normal; only a tainted
-                // pointer operand (last SSA ref) is an index leak.
+            "store" if operands.len() > 1 => {
                 if let Some(last) = operands.last() {
-                    if tainted.contains(last) && operands.len() > 1 {
+                    if tainted.contains(last) {
                         report(
                             "PQC403",
                             "store through secret-derived pointer",
+                            line_no,
+                            line,
+                            "",
                             &mut findings,
                         );
                     }
                 }
             }
-            "select" if !tainted_operands.is_empty() => {
-                // Only the condition (first operand) is the sink;
-                // selecting between secret values is normal.
-                if operands.first().is_some_and(|c| tainted.contains(c)) {
-                    report("PQC404", "select on secret condition", &mut findings);
-                }
+            "select" if operands.first().is_some_and(|c| tainted.contains(c)) => {
+                report(
+                    "PQC404",
+                    "select on secret condition",
+                    line_no,
+                    line,
+                    "",
+                    &mut findings,
+                );
+            }
+            "ret" if !tainted_operands.is_empty() => {
+                return_tainted = true;
             }
             _ => {}
         }
 
-        // Taint propagation to the defined value.
+        // Inter-procedural call handling.
+        let mut call_return_tainted = false;
+        let mut call_origin = String::new();
+        if opcode == "call" {
+            if let Some((callee, args)) = parse_call(instr_norm) {
+                if let Some(summary) = summaries.get(&callee) {
+                    for (i, arg) in args.iter().enumerate() {
+                        if arg.is_empty() || !tainted.contains(arg) {
+                            continue;
+                        }
+                        if emit_call_sinks {
+                            if let Some(sinks) = summary.sinks_by_param.get(&i) {
+                                for (rule_id, sink_line, snippet) in sinks {
+                                    let extra = format!(
+                                        " -> passed as argument {} to @{callee} (line {line_no})",
+                                        i + 1
+                                    );
+                                    report(
+                                        rule_id,
+                                        &format!("sink in @{callee}"),
+                                        *sink_line,
+                                        snippet,
+                                        &extra,
+                                        &mut findings,
+                                    );
+                                }
+                            }
+                        }
+                        if summary.return_tainted_by_param.contains(&i) {
+                            call_return_tainted = true;
+                            call_origin =
+                                format!("returned from @{callee} tainted by argument %{}", arg);
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some(def_name) = def {
             let call_is_decaps = opcode == "call"
                 && DECAPS_CALLS
                     .iter()
-                    .any(|c| instr.to_ascii_lowercase().contains(c));
-            let name_is_secret = is_secret_name(&def_name, &patterns);
-            if call_is_decaps || name_is_secret || !tainted_operands.is_empty() {
+                    .any(|c| instr_norm.to_ascii_lowercase().contains(c));
+            let name_is_secret = name_sources && is_secret_name(&def_name, patterns);
+            if call_is_decaps
+                || name_is_secret
+                || call_return_tainted
+                || !tainted_operands.is_empty()
+            {
                 let why = if call_is_decaps {
                     format!("%{def_name} (result of decapsulation call)")
                 } else if name_is_secret {
                     format!("%{def_name} (secret-named value)")
+                } else if call_return_tainted {
+                    format!("%{def_name} ({call_origin})")
                 } else {
                     format!(
                         "%{def_name} (derived via {opcode} from {})",
@@ -270,6 +444,101 @@ pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Fi
             }
         }
     }
+    BodyResult {
+        findings,
+        return_tainted,
+    }
+}
+
+/// Analyze one `.ll` source text. `extra_patterns` extend the defaults.
+pub fn analyze_ir(source: &str, file: &str, extra_patterns: &[String]) -> Vec<Finding> {
+    let mut patterns: Vec<String> = DEFAULT_SECRET_PATTERNS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    patterns.extend(extra_patterns.iter().cloned());
+
+    let functions = parse_functions(source);
+
+    // Compute summaries to a fixpoint (handles nested helper chains).
+    let mut summaries: HashMap<String, Summary> = HashMap::new();
+    loop {
+        let mut changed = false;
+        for func in &functions {
+            let mut summary = Summary::default();
+            for (i, param) in func.params.iter().enumerate() {
+                let initial: HashMap<String, String> = [(
+                    param.clone(),
+                    format!("%{param} (parameter {} of @{})", i + 1, func.name),
+                )]
+                .into_iter()
+                .collect();
+                let result = analyze_body(func, file, &patterns, &initial, false, &summaries, true);
+                if !result.findings.is_empty() {
+                    summary.sinks_by_param.insert(
+                        i,
+                        result
+                            .findings
+                            .iter()
+                            .map(|f| (f.rule_id.to_string(), f.line, f.snippet.clone()))
+                            .collect(),
+                    );
+                }
+                if result.return_tainted {
+                    summary.return_tainted_by_param.insert(i);
+                }
+            }
+            let old = summaries.get(&func.name);
+            let differs = match old {
+                None => {
+                    !summary.sinks_by_param.is_empty()
+                        || !summary.return_tainted_by_param.is_empty()
+                }
+                Some(old) => {
+                    old.sinks_by_param.len() != summary.sinks_by_param.len()
+                        || old.return_tainted_by_param != summary.return_tainted_by_param
+                        || old.sinks_by_param.iter().any(|(k, v)| {
+                            summary.sinks_by_param.get(k).map(|s| s.len()) != Some(v.len())
+                        })
+                }
+            };
+            if differs {
+                changed = true;
+            }
+            summaries.insert(func.name.clone(), summary);
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Main pass: secret-named parameters are sources; call sinks are
+    // instantiated from summaries. Deduplicate identical findings
+    // (same rule+line) that arise both directly and via a summary.
+    let mut findings: Vec<Finding> = Vec::new();
+    for func in &functions {
+        let initial: HashMap<String, String> = func
+            .params
+            .iter()
+            .filter(|p| is_secret_name(p, &patterns))
+            .map(|p| {
+                (
+                    p.clone(),
+                    format!("%{p} (secret-named argument of @{})", func.name),
+                )
+            })
+            .collect();
+        let result = analyze_body(func, file, &patterns, &initial, true, &summaries, true);
+        for finding in result.findings {
+            if !findings
+                .iter()
+                .any(|f: &Finding| f.rule_id == finding.rule_id && f.line == finding.line)
+            {
+                findings.push(finding);
+            }
+        }
+    }
+    findings.sort_by_key(|f| f.line);
     findings
 }
 
@@ -353,5 +622,40 @@ define i32 @h(ptr %ct) {
             ids(&analyze_ir(ir, "a.ll", &["poly".to_string()])),
             ["PQC401"]
         );
+    }
+
+    #[test]
+    fn interprocedural_secret_into_helper_division_flagged() {
+        let ir = include_str!("../tests/fixtures/llvm/interproc.ll");
+        let f = analyze_ir(ir, "interproc.ll", &[]);
+        let got = ids(&f);
+        assert_eq!(got, ["PQC401"], "{f:?}");
+        assert!(
+            f[0].guidance.contains("decaps_entry") || f[0].guidance.contains("helper_divide"),
+            "{}",
+            f[0].guidance
+        );
+        assert!(f[0].guidance.contains("secret_coeff"), "{}", f[0].guidance);
+    }
+
+    #[test]
+    fn interprocedural_return_taint_and_clean_helper() {
+        let ir = "define i32 @helper(i32 %coeff, i32 %n) {
+  %m = mul i32 %coeff, %n
+  ret i32 %m
+}
+define i32 @entry(i32 %secret_x, i32 %n) {
+  %r = call i32 @helper(i32 %secret_x, i32 %n)
+  %q = sdiv i32 %r, %n
+  ret i32 %q
+}
+define i32 @clean(i32 %public_x, i32 %n) {
+  %r = call i32 @helper(i32 %public_x, i32 %n)
+  %q = sdiv i32 %r, %n
+  ret i32 %q
+}
+";
+        let f = analyze_ir(ir, "a.ll", &[]);
+        assert_eq!(ids(&f), ["PQC401"], "{f:?}");
     }
 }
