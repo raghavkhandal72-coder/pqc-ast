@@ -7,6 +7,8 @@
 //! ```
 
 mod baseline;
+mod diff;
+mod fix;
 mod report;
 mod rules;
 mod scanner;
@@ -30,7 +32,8 @@ It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
 strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration \
 guidance for every finding.\n\nExamples:\n  pqc-ast scan .\n  pqc-ast scan src --format cbom --output cbom.json\n  \
-pqc-ast scan . --format sarif --output results.sarif --fail-on weak"
+pqc-ast scan . --format sarif --output results.sarif --fail-on weak\n  \
+pqc-ast scan . --diff origin/main --suggest-fix --fail-on weak"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -97,6 +100,17 @@ struct ScanArgs {
     /// Also scan test files and test directories (skipped by default).
     #[arg(long)]
     include_tests: bool,
+
+    /// PR diff-only mode: only report findings on lines added/modified
+    /// relative to this git ref (e.g. `origin/main`, `HEAD~1`).
+    /// Untracked files count as entirely added.
+    #[arg(long = "diff", value_name = "REF")]
+    diff: Option<String>,
+
+    /// Attach a language-specific hybrid-PQC migration snippet to each
+    /// migratable finding (guidance pseudocode, not drop-in code).
+    #[arg(long)]
+    suggest_fix: bool,
 }
 
 impl Default for ScanArgs {
@@ -110,6 +124,8 @@ impl Default for ScanArgs {
             baseline: None,
             write_baseline: None,
             excludes: Vec::new(),
+            diff: None,
+            suggest_fix: false,
         }
     }
 }
@@ -120,8 +136,19 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
         ScanOptions {
             include_tests: args.include_tests,
             excludes: args.excludes.clone(),
+            suggest_fix: args.suggest_fix,
         },
     )?;
+
+    if let Some(git_ref) = &args.diff {
+        let added = diff::added_lines(&args.path, git_ref)?;
+        result.filtered_by_diff = diff::apply_diff(&mut result, &added);
+        result.diff_ref = Some(git_ref.clone());
+        eprintln!(
+            "pqc-ast: diff-only vs {git_ref}: {} findings on unchanged lines filtered out",
+            result.filtered_by_diff
+        );
+    }
 
     if let Some(path) = &args.write_baseline {
         let count = baseline::write_baseline(&result, path)?;

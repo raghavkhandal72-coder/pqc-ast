@@ -45,6 +45,7 @@ pqc-ast scan .                                  # text report
 pqc-ast scan . --format cbom -o cbom.json       # CycloneDX 1.6 CBOM
 pqc-ast scan . --format sarif -o results.sarif  # GitHub Code Scanning
 pqc-ast scan . --format markdown -o report.md   # PR-comment-ready report
+pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with fixes
 ```
 
 | | |
@@ -52,6 +53,8 @@ pqc-ast scan . --format markdown -o report.md   # PR-comment-ready report
 | 🌳 **AST, not grep** | Identifier, type, property, and string-literal nodes only — comments never produce findings, and `description` doesn't match DES. |
 | 🧬 **30 rules** | Quantum-vulnerable (RSA, ECDSA, ECDH, EC/NIST curves, X25519/X448-only, Ed25519, DSA, DH), weak (SHA-1, MD5, MD4, DES, 3DES, RC4, Blowfish, ECB mode, AES-128), post-quantum (ML-KEM, ML-DSA, SLH-DSA, FN-DSA), and strong classical (AES-256, SHA-2, ChaCha20-Poly1305, Argon2, BLAKE3). |
 | 📐 **Parameter extraction** | Key sizes and parameter sets named on the finding's line are reported (`RSA-1024`, `ML-KEM-512`, `secp256r1`); undersized RSA gets an urgent note. |
+| 🔀 **PR diff-only mode** | `--diff origin/main` reports only findings on added/modified lines (untracked files count as new), so legacy codebases can gate PRs on new crypto without fixing history first. |
+| 🩹 **Migration snippets** | `--suggest-fix` attaches a language-specific hybrid-PQC guidance snippet to each finding (ML-KEM-768+X25519, ML-DSA, AES-256-GCM, SHA-256/Argon2id) in text/JSON/Markdown/SARIF. |
 | 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
 | 🎯 **Migration priority** | Severity-weighted ranking of what to migrate first, plus a quantum-readiness percentage, in text/JSON/Markdown output. |
 | 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON, Markdown, and text. |
@@ -81,6 +84,17 @@ arm64/x86_64, and Windows x86_64 archives (with `SHA256SUMS`) on the
 [Releases page](https://github.com/raghavkhandal72-coder/pqc-ast/releases)
 — download, verify the checksum, put the binary on your `PATH`. That is
 also the easiest way to use it in CI without a Rust toolchain.
+
+**As a pre-commit hook** (`.pre-commit-hooks.yaml` ships in this repo):
+
+```yaml
+repos:
+  - repo: https://github.com/raghavkhandal72-coder/pqc-ast
+    rev: v0.2.0
+    hooks:
+      - id: pqc-ast
+        # args: [--diff, HEAD]   # optional: gate only on new lines
+```
 
 More: [examples/](examples/) (a deliberately vulnerable multi-language
 sample with expected findings) ·
@@ -245,6 +259,7 @@ own code names. A full inventory uses all three.
 pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--fail-on vulnerable|weak|never] [--include-tests]
                     [--exclude PATTERN]... [--baseline FILE | --write-baseline FILE]
+                    [--diff REF] [--suggest-fix]
 ```
 
 - `PATH` defaults to `.`; running bare `pqc-ast` scans `.` as text.
@@ -259,12 +274,65 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
   rule + file + matched text + snippet (not line numbers), so unrelated
   edits don't resurrect grandfathered findings — but editing the flagged
   line itself does, deliberately.
+- `--diff REF` (e.g. `origin/main`, `HEAD~1`): PR diff-only mode. Runs
+  `git diff --unified=0 REF` in the repo containing `PATH` and keeps only
+  findings on added/modified lines; untracked files count as entirely
+  added. Composes with `--fail-on`, every format, and `--baseline`
+  (diff filtering happens first). JSON gains `diffRef`/`filteredByDiff`.
+  Clear exit-2 errors outside a git repo or for an unknown ref.
+- `--suggest-fix`: attach a language-specific migration snippet to each
+  quantum-vulnerable/weak finding — hybrid X25519+ML-KEM-768 for key
+  establishment, ML-DSA for signatures, AES-256-GCM/ChaCha20-Poly1305 for
+  weak ciphers, SHA-256 (Argon2id for passwords) for weak hashes. JSON
+  field: `suggested_fix`; also in text, Markdown, and SARIF properties.
+  Snippets are guidance pseudocode, **not drop-in code** — library APIs,
+  key management, and peer negotiation still need real engineering.
 - Summary statistics (JSON `summary`, text, Markdown): counts by
   classification/severity/language/algorithm, files with findings,
   `quantum_readiness_percent` (share of findings already post-quantum or
   strong classical), and `migration_priority` — vulnerable/weak
   algorithms ranked by severity-weighted score (critical=10, high=7,
   medium=4, low=2).
+
+## 🏎️ Real-world benchmark
+
+Measured 2026-12-20 with [`scripts/benchmark.sh`](scripts/benchmark.sh):
+shallow clones (depth 1), release binary, default options (test dirs
+skipped), best of 3 wall-clock runs on Linux x86_64. LOC counts only
+files in supported languages. Findings are identifier matches and can
+include false positives (e.g. short `dh`/`des` identifiers).
+
+| Repo | Supported LOC | Files scanned | Scan time | Findings |
+| --- | ---: | ---: | ---: | ---: |
+| [requests](https://github.com/psf/requests) (Python) | 12,032 | 22 | 106 ms | 22 (6 quantum-vulnerable, 8 weak, 8 strong) |
+| [gin](https://github.com/gin-gonic/gin) (Go) | 25,896 | 57 | 139 ms | 0 |
+| [tokio](https://github.com/tokio-rs/tokio) (Rust) | 197,350 | 505 | 2,910 ms | 11 (6 quantum-vulnerable, 5 weak) |
+
+Rerun `scripts/benchmark.sh` to reproduce; pass other repo URLs to
+benchmark your own corpus.
+
+## 🛡️ Threat model & non-goals
+
+**What this helps block**
+
+- New quantum-vulnerable/weak crypto entering a codebase: `--diff`
+  PR gating and `--fail-on` CI exit codes catch it at review time.
+- Blind PQC migration: the CBOM/inventory shows where RSA/ECDH/weak
+  hashes actually live, with migration priority, before deadlines hit.
+- Silent crypto drift: baselines + SARIF tracking make new findings
+  visible instead of grandfathering everything forever.
+
+**What this does NOT block**
+
+- It is an inventory scanner, not a vulnerability scanner: a finding is
+  not proof of exploitability, and no finding is not proof of safety.
+- Runtime/config-chosen algorithms, negotiated TLS/SSH suites, crypto
+  inside dependencies or compiled binaries, and obfuscated/dynamic
+  names are invisible to identifier matching.
+- It does not verify that a hybrid combiner, ML-KEM parameter set, or
+  `--suggest-fix` snippet is correctly implemented in your code.
+- False positives exist (see limitations); treat output as an audit
+  starting point, not a compliance verdict.
 
 ## ⚠️ Honest limitations
 
@@ -309,6 +377,8 @@ No network calls at all. Your source never leaves the machine.
 - [x] Java and C# grammars
 - [x] Parameter-size extraction (RSA key size, ML-KEM parameter set)
 - [x] Baseline file to grandfather existing findings in CI
+- [x] PR diff-only mode (`--diff`) and `--suggest-fix` snippets
+- [x] Pre-commit hook (`.pre-commit-hooks.yaml`)
 - [ ] C/C++ and PHP grammars
 - [ ] Config file (`pqc-ast.toml`) for fail-on/excludes
 - [ ] Prebuilt release binaries (CI already builds them on version tags)

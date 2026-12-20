@@ -14,6 +14,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use tree_sitter::{Language, Node, Parser};
 
+use crate::fix;
 use crate::rules::{self, Classification, Rule, Severity};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -103,6 +104,9 @@ pub struct Finding {
     /// `RSA-1024`, `ML-KEM-512`, `secp256r1`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameter: Option<String>,
+    /// `--suggest-fix` migration snippet (guidance, not drop-in code).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_fix: Option<String>,
     #[serde(skip)]
     pub rule: &'static Rule,
 }
@@ -212,6 +216,10 @@ pub struct ScanResult {
     pub findings: Vec<Finding>,
     pub summary: Summary,
     pub suppressed_by_baseline: usize,
+    /// `--diff <ref>` the findings were filtered to, if any.
+    pub diff_ref: Option<String>,
+    /// Findings dropped because their line was not added/modified.
+    pub filtered_by_diff: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -221,6 +229,8 @@ pub struct ScanOptions {
     /// root): a pattern with `*`/`?` is a glob matched against the
     /// root-relative path; otherwise it matches as a substring.
     pub excludes: Vec<String>,
+    /// Attach a migration snippet to each migratable finding.
+    pub suggest_fix: bool,
 }
 
 /// Scan a file or directory tree.
@@ -251,7 +261,7 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
     let mut files_skipped = 0usize;
 
     for file in &files {
-        match scan_file(&mut parser, root, file) {
+        match scan_file(&mut parser, root, file, options.suggest_fix) {
             Ok(Some(mut file_findings)) => {
                 files_scanned += 1;
                 findings.append(&mut file_findings);
@@ -277,6 +287,8 @@ pub fn scan(root: &Path, options: ScanOptions) -> Result<ScanResult> {
         findings,
         summary,
         suppressed_by_baseline: 0,
+        diff_ref: None,
+        filtered_by_diff: 0,
     })
 }
 
@@ -401,7 +413,12 @@ fn is_test_file(name: &str) -> bool {
 }
 
 /// Returns `Ok(None)` for files skipped by size/binary checks.
-fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> Result<Option<Vec<Finding>>> {
+fn scan_file(
+    parser: &mut Parser,
+    root: &Path,
+    path: &Path,
+    suggest_fix: bool,
+) -> Result<Option<Vec<Finding>>> {
     let metadata = fs::metadata(path)?;
     if metadata.len() > MAX_FILE_BYTES {
         return Ok(None);
@@ -459,6 +476,9 @@ fn scan_file(parser: &mut Parser, root: &Path, path: &Path) -> Result<Option<Vec
                             snippet: snippet_text,
                             guidance,
                             parameter,
+                            suggested_fix: suggest_fix
+                                .then(|| fix::suggested_fix(rule.algorithm, language.as_str()))
+                                .flatten(),
                             rule,
                         });
                     }

@@ -21,6 +21,13 @@ pub fn render_text(result: &ScanResult) -> String {
         result.root, result.files_scanned, result.files_skipped
     );
 
+    if let Some(diff_ref) = &result.diff_ref {
+        let _ = writeln!(
+            out,
+            "Diff-only mode vs {diff_ref}: {} findings on unchanged lines filtered out",
+            result.filtered_by_diff
+        );
+    }
     let mut current_file = "";
     for finding in &result.findings {
         if finding.file != current_file {
@@ -46,6 +53,11 @@ pub fn render_text(result: &ScanResult) -> String {
             Classification::QuantumVulnerable | Classification::Weak
         ) {
             let _ = writeln!(out, "      → {}", finding.guidance);
+        }
+        if let Some(fix) = &finding.suggested_fix {
+            for line in fix.lines() {
+                let _ = writeln!(out, "      {line}");
+            }
         }
     }
 
@@ -166,6 +178,28 @@ pub fn render_markdown(result: &ScanResult) -> String {
                 finding.snippet.replace('|', "\\|").replace('`', "'")
             );
         }
+        let fixes: Vec<&Finding> = result
+            .findings
+            .iter()
+            .filter(|f| f.suggested_fix.is_some())
+            .collect();
+        if !fixes.is_empty() {
+            let _ = writeln!(out, "\n## Suggested fixes\n");
+            let _ = writeln!(
+                out,
+                "Guidance snippets only — adapt to your library; not drop-in code.\n"
+            );
+            for finding in fixes {
+                let _ = writeln!(
+                    out,
+                    "### {} — `{}:{}`\n",
+                    finding.algorithm, finding.file, finding.line
+                );
+                let _ = writeln!(out, "```");
+                let _ = writeln!(out, "{}", finding.suggested_fix.as_deref().unwrap_or(""));
+                let _ = writeln!(out, "```\n");
+            }
+        }
     }
     out
 }
@@ -178,6 +212,8 @@ pub fn render_json(result: &ScanResult) -> String {
         "filesScanned": result.files_scanned,
         "filesSkipped": result.files_skipped,
         "suppressedByBaseline": result.suppressed_by_baseline,
+        "diffRef": result.diff_ref,
+        "filteredByDiff": result.filtered_by_diff,
         "summary": result.summary,
         "findings": result.findings,
     });
@@ -242,7 +278,8 @@ pub fn render_sarif(result: &ScanResult) -> String {
                     "algorithm": finding.algorithm,
                     "classification": finding.classification.as_str(),
                     "language": finding.language,
-                    "matchedText": finding.matched_text
+                    "matchedText": finding.matched_text,
+                    "suggestedFix": finding.suggested_fix
                 }
             })
         })
@@ -404,6 +441,8 @@ mod tests {
             findings: Vec::new(),
             summary: summarize(&[]),
             suppressed_by_baseline: 0,
+            diff_ref: None,
+            filtered_by_diff: 0,
         }
     }
 

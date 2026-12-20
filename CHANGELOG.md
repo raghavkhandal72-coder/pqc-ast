@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--diff <ref>` PR diff-only mode: only findings on added/modified
+  lines vs the ref (untracked files count as new); composes with
+  `--fail-on`, all formats, and baselines.
+- `--suggest-fix`: language-specific hybrid-PQC migration snippets per
+  finding (text/JSON `suggested_fix`/Markdown/SARIF), labelled as
+  guidance, not drop-in code.
+- `.pre-commit-hooks.yaml` hook definition.
+- `scripts/benchmark.sh` real-world corpus benchmark + measured README
+  table (requests/gin/tokio); Threat Model & Non-Goals README section.
+
 - Java and C# grammars (7 languages total) with vulnerable/clean fixtures.
 - 7 new rules (30 total): EC NIST curves, X448, ECB mode, MD4, Blowfish,
   Argon2, BLAKE3.
