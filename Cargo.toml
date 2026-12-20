@@ -17,6 +17,7 @@ z3 = ["dep:z3"]
 zk = ["dep:ark-bn254","dep:ark-ec","dep:ark-ff","dep:ark-groth16","dep:ark-relations","dep:ark-serialize","dep:ark-snark","dep:ark-std","dep:rand"]
 
 [dependencies]
+clap_complete = "4"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

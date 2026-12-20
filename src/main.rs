@@ -440,6 +440,22 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("completions") {
+        use clap::CommandFactory;
+        let shell: clap_complete::Shell = std::env::args()
+            .nth(2)
+            .as_deref()
+            .unwrap_or("bash")
+            .parse()
+            .unwrap_or(clap_complete::Shell::Bash);
+        clap_complete::generate(
+            shell,
+            &mut Cli::command(),
+            "pqc-ast",
+            &mut std::io::stdout(),
+        );
+        return ExitCode::SUCCESS;
+    }
     let cli = Cli::parse();
     if cli.mcp {
         return match mcp::serve() {
