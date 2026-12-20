@@ -44,6 +44,7 @@ pub enum SourceLanguage {
     C,
     Cpp,
     Swift,
+    Kotlin,
 }
 
 impl SourceLanguage {
@@ -59,6 +60,7 @@ impl SourceLanguage {
             Self::C => "c",
             Self::Cpp => "cpp",
             Self::Swift => "swift",
+            Self::Kotlin => "kotlin",
         }
     }
 
@@ -75,6 +77,7 @@ impl SourceLanguage {
             "c" | "h" => Self::C,
             "cpp" | "cc" | "cxx" | "hpp" | "hh" => Self::Cpp,
             "swift" => Self::Swift,
+            "kt" | "kts" => Self::Kotlin,
             _ => return None,
         })
     }
@@ -97,6 +100,7 @@ impl SourceLanguage {
             Self::C => tree_sitter_c::LANGUAGE.into(),
             Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             Self::Swift => tree_sitter_swift::LANGUAGE.into(),
+            Self::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
         }
     }
 }

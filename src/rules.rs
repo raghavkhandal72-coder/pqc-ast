@@ -423,6 +423,9 @@ pub const RULES: &[Rule] = &[
     Rule { id: "PQC114", algorithm: "Classical-only key exchange", classification: QuantumVulnerable, severity: Low,
         patterns: &["classicalonly"], guidance: "Classical-only key exchange with no ML-KEM in file: harvest-now-decrypt-later / downgrade risk; add hybrid X25519+ML-KEM-768.",
         primitive: "key-agree", oid: None },
+    Rule { id: "PQC115", algorithm: "Deterministic SecureRandom seed", classification: Weak, severity: High,
+        patterns: &["setseed"], guidance: "Seeding SecureRandom (setSeed) with a fixed/predictable value makes output deterministic on some providers: never seed manually; let the OS entropy source seed it.",
+        primitive: "rng", oid: None },
     // ---- LLVM IR secret-taint (KyberSlash class) ------------------------
     Rule { id: "PQC401", algorithm: "Secret-dependent division", classification: Weak, severity: High,
         patterns: &["kyberslash"], guidance: "Variable-time division/remainder on secret data (KyberSlash class): replace with constant-time Barrett/Montgomery reduction or masked arithmetic; division latency leaks secret bits.",
