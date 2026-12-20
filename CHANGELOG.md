@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (round 5) — v0.5.0
+- Real Z3 prover backend (`--features z3`, `--solver auto|z3|dpll`):
+  libz3 via the `z3` crate (verified 5.5.0), same two properties
+  plus a bit-vector AEAD nonce-counter-wrap property with concrete
+  counterexample values. DPLL remains the no-feature fallback.
+- Real Groth16 ZK attested CBOM (`--features zk`, `--zk-attest` /
+  `--zk-verify`): arkworks BN254 + MiMC Merkle circuit, 128-byte
+  proof, tamper fails. Not a zkVM (RISC Zero/SP1 toolchain installs
+  attempted, blocked by sandbox TLS — documented in DESIGN.md);
+  local trusted setup, ceremony needed for production.
+- Inter-procedural LLVM IR taint: summary fixpoint (param→sink,
+  param→return), caller secret into helper division flagged with
+  cross-function path; clang-generated `interproc.ll` fixture.
+- `ebpf/loader.c` raw-syscall loader + genuine load attempt:
+  BPF_MAP_CREATE/BPF_PROG_LOAD EPERM, perf_event_open EACCES under
+  sandbox seccomp (exact errnos in DESIGN.md/ebpf README).
+- 74 tests default; 79 with `--features z3,zk`.
+
 ### Added (round 4) — v0.4.0
 - Swift grammar (10 languages): CryptoKit/CommonCrypto/
   Security.framework classical names via the rule table.
