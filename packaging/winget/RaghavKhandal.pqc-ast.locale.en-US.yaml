@@ -1,0 +1,10 @@
+PackageIdentifier: RaghavKhandal.pqc-ast
+PackageVersion: 0.5.0
+PackageLocale: en-US
+Publisher: Raghav Khandal
+PackageName: pqc-ast
+PackageUrl: https://github.com/raghavkhandal72-coder/pqc-ast
+License: MIT OR Apache-2.0
+ShortDescription: "AST scanner for quantum-vulnerable and weak cryptography (SARIF/CBOM)"
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

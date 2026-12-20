@@ -1,0 +1,23 @@
+{
+  "version": "0.5.0",
+  "description": "AST scanner for quantum-vulnerable and weak cryptography (SARIF/CBOM)",
+  "homepage": "https://github.com/raghavkhandal72-coder/pqc-ast",
+  "license": "MIT OR Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/raghavkhandal72-coder/pqc-ast/releases/download/v0.5.0/pqc-ast-v0.5.0-x86_64-pc-windows-msvc.zip",
+      "hash": "REPLACE_WITH_RELEASE_ASSET_SHA256"
+    }
+  },
+  "bin": [
+    "pqc-ast.exe"
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/raghavkhandal72-coder/pqc-ast/releases/download/v$version/pqc-ast-v$version-x86_64-pc-windows-msvc.zip"
+      }
+    }
+  }
+}
