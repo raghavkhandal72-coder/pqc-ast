@@ -538,6 +538,9 @@ fn scan_file(
     let lines: Vec<&str> = source.lines().collect();
     let mut findings = Vec::new();
     let mut seen: HashSet<(usize, &'static str)> = HashSet::new();
+    // Constant-propagated identifiers report once per binding (first
+    // usage site), not on every mention, parameter, and assignment.
+    let mut seen_const: HashSet<(String, &'static str)> = HashSet::new();
 
     // Iterative preorder walk (source order) without recursion limits.
     let mut stack: Vec<Node> = vec![tree.root_node()];
@@ -551,12 +554,28 @@ fn scan_file(
                     analysis::ConstVal::Str(s) => rules::match_token(s),
                     analysis::ConstVal::Num(_) => None,
                 });
-                if let Some(rule) = rules::match_token(token).or(const_rule) {
+                let direct_rule = rules::match_token(token);
+                if let Some(rule) = direct_rule.or(const_rule) {
                     let start = node.start_position();
                     let line = start.row + 1;
+                    let snippet_preview = snippet(&lines, start.row);
+                    // Constant-only matches: skip the binding site and
+                    // function-parameter declarations, report first usage.
+                    let const_only = direct_rule.is_none();
+                    let is_binding_site = {
+                        let trimmed = snippet_preview.trim();
+                        let after_token = trimmed.strip_prefix(token).map(str::trim_start);
+                        matches!(after_token, Some(rest) if rest.starts_with('=') && !rest.starts_with("=="))
+                            || ["def ", "fn ", "func ", "function "]
+                                .iter()
+                                .any(|kw| trimmed.starts_with(kw))
+                    };
                     // One finding per rule per line: `rsa.RsaKeyPair`
                     // on one line is one RSA usage, not two.
-                    if seen.insert((line, rule.id)) {
+                    if !(const_only && is_binding_site)
+                        && !(const_only && !seen_const.insert((token.to_owned(), rule.id)))
+                        && seen.insert((line, rule.id))
+                    {
                         let snippet_text = snippet(&lines, start.row);
                         let resolved = analysis::resolved_numbers(&snippet_text, &consts);
                         let augmented = if resolved.is_empty() {
@@ -602,6 +621,22 @@ fn scan_file(
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         stack.extend(children.into_iter().rev());
+    }
+
+    // Inline string construction (byte-code algorithm names passed
+    // straight to getattr/importlib/hashlib.new) has no binding for
+    // constant propagation to resolve; fold those expressions directly.
+    for mut finding in analysis::constructed_findings(&source, &display_path, language.as_str()) {
+        if findings
+            .iter()
+            .any(|f| f.line == finding.line && f.rule_id == finding.rule_id)
+        {
+            continue;
+        }
+        if suggest_fix {
+            finding.suggested_fix = fix::suggested_fix(finding.algorithm, language.as_str());
+        }
+        findings.push(finding);
     }
 
     downgrade_hybrid_classical(&mut findings);
