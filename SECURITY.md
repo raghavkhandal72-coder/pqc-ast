@@ -15,8 +15,8 @@ no long-term support branches.
 Please report security issues **privately** via GitHub Security
 Advisories (private vulnerability reporting is enabled on this repo):
 
-1. Go to the repository's **Security** tab.
-2. Click **Report a vulnerability**.
+1. Open https://github.com/raghavkhandal72-coder/pqc-ast/security/advisories/new
+   (or the repository's **Security** tab → **Report a vulnerability**).
 3. Describe the issue, affected versions, and reproduction steps.
 
 Please do not open a public issue, discussion, or pull request for a
