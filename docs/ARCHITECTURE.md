@@ -74,7 +74,7 @@ paths ─▶ scanner ─▶ rules ─▶ report ─▶ text / JSON / SARIF / CBO
 - **Baselines over suppression comments.** Grandfathering lives in one
   reviewable JSON file with line-independent fingerprints, not scattered
   `// pqc-ignore` comments.
-- **Single static binary.** No runtime, no network, no telemetry — safe
+- **Single static binary.** No runtime, no network by default (opt-in --notify-webhook only), no telemetry — safe
   to run in locked-down CI.
 
 ## Testing

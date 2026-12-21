@@ -16,6 +16,7 @@ JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidan
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![crates.io](https://img.shields.io/crates/v/pqc-ast.svg)](https://crates.io/crates/pqc-ast)
 
 <img src="assets/demo.gif" alt="pqc-ast scanning a vulnerable app — real output" width="860">
 
@@ -48,6 +49,7 @@ pqc-ast scan . --format cbom -o cbom.json       # CycloneDX 1.6 CBOM
 pqc-ast scan . --format sarif -o results.sarif  # GitHub Code Scanning
 pqc-ast scan . --format markdown -o report.md   # PR-comment-ready report
 pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with fixes
+pqc-ast scan . --bell --notify-webhook https://hooks.example.com/pqc # ring me on critical findings
 ```
 
 | | |
@@ -70,7 +72,8 @@ pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with 
 | 🧭 **Migration guidance** | Every finding says where to go: RSA → ML-KEM/ML-DSA, X25519 → hybrid X25519+ML-KEM-768, SHA-1 → SHA-256, … |
 | 🤝 **Hybrid-aware** | X25519/ECDH severity drops when ML-KEM appears in the same file — probably already hybrid; the finding stays so you verify the combiner. |
 | 🚦 **CI-ready** | `--fail-on vulnerable\|weak\|never` with exit codes 0/1/2. Skip logic for `target/`, `node_modules/`, `vendor/`, test code, binaries, and >2 MB files. |
-| 🦀 **Single Rust binary** | No runtime dependencies, no network calls, scans stay on your machine. |
+| 🦀 **Single Rust binary** | No runtime dependencies, no network calls by default, scans stay on your machine. |
+| 🔔 **Opt-in alerts** | `--bell` rings the terminal bell and `--notify-webhook <URL>` POSTs a counts-only JSON alert when critical findings appear or the scan errors — stderr/webhook only, JSON/SARIF stdout stays clean. |
 
 ## 📦 Install
 
@@ -253,11 +256,20 @@ flowchart LR
 | PQC107 | ECB mode | weak | high | AEAD (AES-256-GCM / ChaCha20-Poly1305) |
 | PQC108 | MD4 | weak | high | SHA-256/384 (Argon2id for passwords) |
 | PQC109 | Blowfish | weak | medium | AES-256-GCM / ChaCha20-Poly1305 |
+| PQC110 | Legacy TLS (1.0/1.1, SSLv3) | weak | high | TLS 1.2+ (prefer 1.3), hybrid key exchange |
+| PQC111 | Legacy crypto package (lockfile) | weak | medium | Audit + migrate to maintained primitives |
+| PQC112 | PQC buffer overflow risk | weak | medium | Enlarge buffers for ML-KEM/ML-DSA sizes |
+| PQC113 | Hybrid combiner unverified | weak | medium | HKDF/X-Wing-style combiner (heuristic check) |
+| PQC114 | Classical-only key exchange | quantum-vulnerable | low | Add hybrid X25519+ML-KEM-768 |
+| PQC115 | Deterministic SecureRandom seed | weak | high | Never seed manually; OS entropy |
 | PQC201 | ML-KEM / Kyber | post-quantum | info | Prefer ML-KEM-768+, hybrid during transition |
 | PQC202 | ML-DSA / Dilithium | post-quantum | info | Prefer ML-DSA-65+ |
 | PQC203 | SLH-DSA / SPHINCS+ | post-quantum | info | — |
 | PQC204 | FN-DSA / Falcon | post-quantum | info | Track FIPS 206 |
+| PQC205 | Hybrid combiner (verified-looking) | post-quantum | info | Verify domain separation manually |
 | PQC301–308 | AES-256, SHA-256/384/512, (X)ChaCha20-Poly1305, Argon2, BLAKE3 | strong | info | No migration needed |
+
+| PQC401–404 | LLVM IR secret-taint (division/branch/indexed memory/select) | weak | high/info | Constant-time code (KyberSlash class) |
 
 ## ⚖️ How it compares
 
@@ -283,6 +295,7 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
                     [--llvm-ir FILE.ll] [--secret-pattern NAME]...
                     [--prove] [--attest-cbom FILE | --verify-attestation FILE]
                     [--inclusion-proof RELPATH] [--runtime-log FILE]
+                    [--bell] [--notify-webhook URL]
 pqc-ast tui [PATH] [--include-tests]
 ```
 
@@ -334,6 +347,12 @@ with stdin/stdout not a TTY it exits 2 with a clear message — use
   and imports (Go `crypto/md5` → `crypto/sha256`). Everything else
   (RSA, ECDH/ECDSA, DES/ECB, key sizes…) is guidance-only via
   `--suggest-fix`, counted in the stderr summary, never guessed.
+- `--bell` / `--notify-webhook URL`: opt-in alerting. On critical-severity
+  findings (or a scan error) the terminal bell rings on stderr and/or a
+  small JSON payload (counts + headline, never source snippets) is POSTed
+  to the webhook. `http://` is direct; `https://` uses `curl` when present
+  and warns clearly when it is not. Alert failures never change the exit
+  code, and machine-readable stdout (JSON/SARIF/CBOM) is never polluted.
 - Summary statistics (JSON `summary`, text, Markdown): counts by
   classification/severity/language/algorithm, files with findings,
   `quantum_readiness_percent` (share of findings already post-quantum or
@@ -406,7 +425,7 @@ benchmark your own corpus.
   finding's line, or bound to a simple file-level constant
   (`KEY_SIZE = 1024`), are resolved; cross-file/computed values aren't.
 - Languages: Rust, Python, JavaScript/TypeScript, Go, Java, C#, C, C++,
-  Swift, plus LLVM IR (`.ll`) taint analysis. PHP is a natural next grammar.
+  Swift, Kotlin, plus LLVM IR (`.ll`) taint analysis. PHP is a natural next grammar.
 
 ## ❓ FAQ
 
@@ -424,7 +443,9 @@ Yes — `--fail-on vulnerable` (default) or `weak`, plus SARIF upload to
 GitHub Code Scanning for tracking findings over time.
 
 **Does it phone home?**
-No network calls at all. Your source never leaves the machine.
+No network calls by default. Your source never leaves the machine. The
+only exception is the explicitly opt-in `--notify-webhook`, which sends
+counts (never snippets) to a URL you choose.
 
 ## 🗺️ Roadmap
 
@@ -452,6 +473,14 @@ Ideas and votes welcome in [issues](https://github.com/raghavkhandal72-coder/pqc
 | **[pqc-ast](https://github.com/raghavkhandal72-coder/pqc-ast)** | Quantum-vulnerable crypto scanner with CBOM/SARIF output (this repo) |
 | [cybersec-agent-skills](https://github.com/raghavkhandal72-coder/cybersec-agent-skills) | Agent skills with executable scripts for PQC, MCP security, and more |
 
+These four connect into one workflow: **cybersec-agent-skills** teaches
+your agent the PQC migration playbook, **pqc-ast** inventories the crypto
+(this repo, also as an MCP server), **mcp-keepalive** keeps that MCP
+session alive across crashes, and **agent-security-suite** locks the
+tool surface (`mcp-lock`), redacts PII (`pii-shield`), and guards installs
+(`slop-guard`) while you migrate. Thank you for connecting with the
+ecosystem — issues and ideas on any of the four are welcome.
+
 ## 🤝 Contributing
 
 Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). New rules
@@ -469,7 +498,7 @@ MIT — see [LICENSE](LICENSE).
 
 <div align="center">
 
-If this saved you a crypto audit, a ⭐ helps other teams find it.
+Thank you for connecting with pqc-ast! 🙏 If this saved you a crypto audit, a ⭐ helps other teams find it.
 
 </div>
 
@@ -491,8 +520,8 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 82 tests by default, 87 with
-`--features z3,zk`, all passing (`cargo test`).
+[docs/DESIGN.md](docs/DESIGN.md). 90 tests by default, all passing
+(`cargo test`); `--features z3,zk` adds the prover/ZK test suites.
 
 ## Verify a release
 

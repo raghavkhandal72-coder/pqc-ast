@@ -107,6 +107,19 @@ pub fn render_text(result: &ScanResult) -> String {
             .collect();
         let _ = writeln!(out, "Crypto inventory: {}", inventory.join(", "));
     }
+    // Friendly closing line (text mode only; machine formats untouched).
+    if s.quantum_vulnerable + s.weak > 0 {
+        let _ = writeln!(
+            out,
+            "\n⚠️  {} finding(s) need migration — start from the top of the priority list, or re-run with --suggest-fix for snippets. Tip: --bell / --notify-webhook <URL> rings you automatically on critical findings.",
+            s.quantum_vulnerable + s.weak
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "\n✅ No quantum-vulnerable or weak crypto found — thank you for connecting with pqc-ast, and keep it that way!"
+        );
+    }
     out
 }
 

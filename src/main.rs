@@ -14,6 +14,7 @@ mod diff;
 mod fix;
 mod llvm;
 mod mcp;
+mod notify;
 mod patch;
 mod prover;
 mod report;
@@ -38,7 +39,7 @@ use scanner::ScanOptions;
     name = "pqc-ast",
     version,
     about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, or Markdown",
-    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, and Swift, plus LLVM IR secret-taint analysis. \
+    long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, Swift, and Kotlin, plus LLVM IR secret-taint analysis. \
 It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak \
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
 strong classical algorithms (AES-256, SHA-256/384/512, ChaCha20-Poly1305), with migration \
@@ -206,6 +207,17 @@ struct ScanArgs {
     #[arg(long = "inclusion-proof")]
     inclusion_proof: Option<String>,
 
+    /// Ring the terminal bell (stderr) when critical findings are
+    /// found or the scan errors. Opt-in; stdout stays clean.
+    #[arg(long)]
+    bell: bool,
+
+    /// POST a small JSON alert (counts only, no snippets) to this
+    /// webhook URL on critical findings or scan errors. Opt-in;
+    /// http:// direct, https:// via curl if present.
+    #[arg(long = "notify-webhook", value_name = "URL")]
+    notify_webhook: Option<String>,
+
     /// Correlate static findings with algorithms observed in this
     /// runtime log (TLS handshake / OpenSSL trace / eBPF JSON lines).
     #[arg(long = "runtime-log")]
@@ -236,6 +248,8 @@ impl Default for ScanArgs {
             attest_cbom: None,
             verify_attestation: None,
             runtime_log: None,
+            bell: false,
+            notify_webhook: None,
             inclusion_proof: None,
         }
     }
@@ -424,6 +438,15 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
         None => println!("{rendered}{extra_sections}"),
     }
 
+    if let Some(alert) = notify::Alert::from_result(&result) {
+        notify::dispatch(
+            args.bell,
+            args.notify_webhook.as_deref(),
+            &alert,
+            &result.root,
+        );
+    }
+
     if proof_refuted && args.fail_on != FailOn::Never {
         return Ok(ExitCode::from(1));
     }
@@ -488,10 +511,19 @@ fn main() -> ExitCode {
         Some(Command::Scan(args)) => *args,
         _ => ScanArgs::default(),
     };
+    let (bell, webhook, root) = (
+        args.bell,
+        args.notify_webhook.clone(),
+        args.path.display().to_string(),
+    );
     match run(args) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err:#}");
+            let alert = notify::Alert::ScanError {
+                message: format!("{err:#}"),
+            };
+            notify::dispatch(bell, webhook.as_deref(), &alert, &root);
             ExitCode::from(2)
         }
     }
@@ -523,5 +555,6 @@ fn demo() -> Result<ExitCode> {
     let code = run(args);
     let _ = fs::remove_dir_all(&dir);
     println!("\nTry it on your code:  pqc-ast scan . --suggest-fix");
+    println!("Thanks for connecting with pqc-ast — part of the agent-security ecosystem (mcp-keepalive · agent-security-suite · cybersec-agent-skills).");
     code
 }

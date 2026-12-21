@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — opt-in alerts + friendly summary
+- `pqc-ast scan --bell`: rings the terminal bell on stderr when
+  critical-severity findings appear or the scan errors.
+- `--notify-webhook <URL>`: POSTs a counts-only JSON alert (never
+  source snippets) on the same triggers; `http://` direct,
+  `https://` via `curl` when present, clear stderr warning otherwise.
+  Alert failures never change the exit code; JSON/SARIF/CBOM stdout
+  is never polluted. Text reports end with a friendly next-step /
+  thank-you line.
+
 ### Added — Kotlin support + GitHub Action
 - Kotlin (`.kt`/`.kts`, tree-sitter-kotlin-ng grammar): 11th language.
   JCA string algorithms detected (MessageDigest MD5/SHA-1, Cipher
