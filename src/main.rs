@@ -38,7 +38,7 @@ use scanner::ScanOptions;
 #[command(
     name = "pqc-ast",
     version,
-    about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, or Markdown",
+    about = "Scan source code for quantum-vulnerable and weak cryptography; emit text, JSON, SARIF, CycloneDX CBOM, Markdown, or self-contained HTML",
     long_about = "A fast tree-sitter AST scanner for Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, Swift, and Kotlin, plus LLVM IR secret-taint analysis. \
 It inventories quantum-vulnerable algorithms (RSA, ECDSA, ECDH, X25519-only, DSA, DH), weak \
 algorithms (SHA-1, MD5, DES, 3DES, RC4), post-quantum algorithms (ML-KEM, ML-DSA, SLH-DSA), and \
@@ -88,6 +88,9 @@ enum Format {
     Cbom,
     /// Markdown report for PR comments and audit docs.
     Markdown,
+    /// Self-contained HTML report (inline CSS, no external assets);
+    /// pair with --output report.html to share or archive.
+    Html,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -420,6 +423,7 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
         Format::Sarif => report::render_sarif(&result),
         Format::Cbom => report::render_cbom(&result),
         Format::Markdown => report::render_markdown(&result),
+        Format::Html => report::render_html(&result),
     };
 
     match &args.output {
@@ -435,7 +439,20 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
                 path.display()
             );
         }
-        None => println!("{rendered}{extra_sections}"),
+        None => {
+            if args.format == Format::Html && !extra_sections.is_empty() {
+                let extra = format!(
+                    "<section><h2>Additional analysis</h2><pre>{}</pre></section>",
+                    report::escape_html(&extra_sections)
+                );
+                print!(
+                    "{}",
+                    rendered.replace("</body>", &format!("{extra}</body>"))
+                );
+            } else {
+                println!("{rendered}{extra_sections}");
+            }
+        }
     }
 
     if let Some(alert) = notify::Alert::from_result(&result) {

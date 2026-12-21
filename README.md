@@ -8,7 +8,7 @@
 
 A tree-sitter AST scanner that finds quantum-vulnerable and weak crypto in
 Rust, Python, JavaScript/TypeScript, Go, Java, C#, C/C++, Swift, and Kotlin source (11 languages), plus LLVM IR, and emits text,
-JSON, SARIF, CycloneDX CBOM, and Markdown reports with concrete migration guidance.
+JSON, SARIF, CycloneDX CBOM, Markdown, and self-contained HTML reports with concrete migration guidance.
 
 [![CI](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml/badge.svg)](https://github.com/raghavkhandal72-coder/pqc-ast/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/raghavkhandal72-coder/pqc-ast/badge)](https://securityscorecards.dev/viewer/?uri=github.com/raghavkhandal72-coder/pqc-ast)
@@ -48,6 +48,7 @@ pqc-ast scan .                                  # text report
 pqc-ast scan . --format cbom -o cbom.json       # CycloneDX 1.6 CBOM
 pqc-ast scan . --format sarif -o results.sarif  # GitHub Code Scanning
 pqc-ast scan . --format markdown -o report.md   # PR-comment-ready report
+pqc-ast scan . --format html -o report.html     # self-contained HTML, share/archive offline
 pqc-ast scan . --diff origin/main --suggest-fix # PR gate: new lines only, with fixes
 pqc-ast scan . --bell --notify-webhook https://hooks.example.com/pqc # ring me on critical findings
 ```
@@ -68,7 +69,7 @@ pqc-ast scan . --bell --notify-webhook https://hooks.example.com/pqc # ring me o
 | 🤖 **MCP server** | `pqc-ast --mcp` serves `pqc_scan` over stdio (protocol 2024-11-05) for Claude/Cursor — config below. |
 | 🧯 **Baselines & excludes** | `--write-baseline`/`--baseline` grandfather existing findings (line-independent fingerprints) so CI fails only on new crypto; `--exclude` globs and a `.pqcignore` file skip paths. |
 | 🎯 **Migration priority** | Severity-weighted ranking of what to migrate first, plus a quantum-readiness percentage, in text/JSON/Markdown output. |
-| 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON, Markdown, and text. |
+| 🧾 **Standards output** | SARIF 2.1.0 for GitHub Code Scanning, CycloneDX 1.6 CBOM for crypto-inventory tooling, plus JSON, Markdown, self-contained HTML (inline CSS, severity cards, findings table, escaped source text — safe to email or archive), and text. |
 | 🧭 **Migration guidance** | Every finding says where to go: RSA → ML-KEM/ML-DSA, X25519 → hybrid X25519+ML-KEM-768, SHA-1 → SHA-256, … |
 | 🤝 **Hybrid-aware** | X25519/ECDH severity drops when ML-KEM appears in the same file — probably already hybrid; the finding stays so you verify the combiner. |
 | 🚦 **CI-ready** | `--fail-on vulnerable\|weak\|never` with exit codes 0/1/2. Skip logic for `target/`, `node_modules/`, `vendor/`, test code, binaries, and >2 MB files. |
@@ -288,7 +289,7 @@ own code names. A full inventory uses all three.
 ## 🛠️ CLI reference
 
 ```text
-pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown] [--output FILE]
+pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown|html] [--output FILE]
                     [--fail-on vulnerable|weak|never] [--include-tests]
                     [--exclude PATTERN]... [--baseline FILE | --write-baseline FILE]
                     [--diff REF] [--suggest-fix] [--fix-patch FILE] [--binary FILE]
@@ -520,7 +521,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 90 tests by default, all passing
+[docs/DESIGN.md](docs/DESIGN.md). 93 tests by default, all passing
 (`cargo test`); `--features z3,zk` adds the prover/ZK test suites.
 
 ## Verify a release

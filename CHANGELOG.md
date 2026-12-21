@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — self-contained HTML report
+- `pqc-ast scan --format html [--output report.html]`: one-file HTML
+  report with inline CSS (no external assets/scripts), severity
+  cards, summary counts matching the JSON summary, migration
+  priority, and a findings table (file:line, rule, algorithm,
+  severity, snippet, migration hint). All scanned source text is
+  HTML-escaped, so a report can never execute the code it scanned.
+  Exit codes and `--bell`/`--notify-webhook` behaviour unchanged.
+
 ### Added — opt-in alerts + friendly summary
 - `pqc-ast scan --bell`: rings the terminal bell on stderr when
   critical-severity findings appear or the scan errors.

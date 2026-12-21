@@ -228,6 +228,179 @@ pub fn render_markdown(result: &ScanResult) -> String {
     out
 }
 
+/// Escape text for HTML content/attribute contexts. Every piece of
+/// scanned source text (snippets, paths, guidance) goes through this —
+/// a report must never execute the code it scanned.
+pub fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Self-contained HTML report: one file, inline CSS, no external
+/// assets or scripts — safe to email, archive, or open offline.
+/// Counts carry `data-count` attributes matching the JSON summary.
+pub fn render_html(result: &ScanResult) -> String {
+    let s = &result.summary;
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>pqc-ast crypto inventory — {root}</title>\n<style>\n\
+:root{{color-scheme:light dark}}\
+body{{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:2rem auto;max-width:1100px;padding:0 1rem;line-height:1.5}}\
+h1{{font-size:1.6rem;margin-bottom:.2rem}} .meta{{opacity:.75}}\
+.cards{{display:flex;flex-wrap:wrap;gap:.75rem;margin:1.25rem 0}}\
+.card{{border:1px solid #8884;border-radius:.6rem;padding:.8rem 1rem;min-width:8.5rem}}\
+.card b{{display:block;font-size:1.7rem;line-height:1.1}}\
+.critical{{border-top:4px solid #b91c1c}} .high{{border-top:4px solid #ea580c}}\
+.medium{{border-top:4px solid #ca8a04}} .low{{border-top:4px solid #2563eb}}\
+.info{{border-top:4px solid #16a34a}}\
+table{{border-collapse:collapse;width:100%;font-size:.92rem}}\
+th,td{{border-bottom:1px solid #8884;padding:.45rem .5rem;text-align:left;vertical-align:top}}\
+code{{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;word-break:break-word}}\
+.sev{{font-weight:600;text-transform:capitalize}}\
+.sev-critical{{color:#b91c1c}} .sev-high{{color:#ea580c}} .sev-medium{{color:#a16207}}\
+.sev-low{{color:#2563eb}} .sev-info{{color:#16a34a}}\
+footer{{margin-top:2rem;border-top:1px solid #8884;padding-top:1rem;opacity:.85}}\
+</style>\n</head>\n<body>\n\
+<h1>🔐 pqc-ast crypto inventory</h1>\n\
+<p class=\"meta\">Scan of <code>{root}</code> — {scanned} files scanned, {skipped} skipped{suppressed}. \
+Quantum readiness: <b>{readiness}%</b> of findings are post-quantum or strong classical.</p>\n",
+        root = escape_html(&result.root),
+        scanned = result.files_scanned,
+        skipped = result.files_skipped,
+        suppressed = if result.suppressed_by_baseline > 0 {
+            format!(", {} suppressed by baseline", result.suppressed_by_baseline)
+        } else {
+            String::new()
+        },
+        readiness = s.quantum_readiness_percent,
+    );
+
+    // Severity cards (all five, even when zero, for a stable layout).
+    out.push_str("<section class=\"cards\" aria-label=\"Findings by severity\">\n");
+    for severity in ["critical", "high", "medium", "low", "info"] {
+        let count = s.by_severity.get(severity).copied().unwrap_or(0);
+        let _ = writeln!(
+            out,
+            "<div class=\"card {severity}\"><b data-count=\"severity-{severity}\">{count}</b>{severity}</div>"
+        );
+    }
+    out.push_str("</section>\n");
+
+    let _ = writeln!(
+        out,
+        "<p data-count=\"total\">Total findings: <b>{}</b> — \
+<span data-count=\"quantum-vulnerable\">{} quantum-vulnerable</span>, \
+<span data-count=\"weak\">{} weak</span>, \
+<span data-count=\"post-quantum\">{} post-quantum</span>, \
+<span data-count=\"strong\">{} strong classical</span>.</p>",
+        s.total, s.quantum_vulnerable, s.weak, s.post_quantum, s.strong
+    );
+
+    if !s.migration_priority.is_empty() {
+        out.push_str("<h2>Migration priority</h2>\n<ol>\n");
+        for item in &s.migration_priority {
+            let _ = writeln!(
+                out,
+                "<li><b>{}</b> ({}) — {} finding(s), score {}<br>{}</li>",
+                escape_html(item.algorithm),
+                escape_html(item.classification.as_str()),
+                item.findings,
+                item.score,
+                escape_html(&item.guidance)
+            );
+        }
+        out.push_str("</ol>\n");
+    }
+
+    out.push_str("<h2>Findings</h2>\n");
+    if result.findings.is_empty() {
+        out.push_str(
+            "<p>✅ No cryptographic findings. Thank you for connecting with pqc-ast!</p>\n",
+        );
+    } else {
+        out.push_str(
+            "<table>\n<thead><tr><th>Location</th><th>Rule</th><th>Algorithm</th>\
+<th>Severity</th><th>Snippet</th><th>Migration hint</th></tr></thead>\n<tbody>\n",
+        );
+        for finding in &result.findings {
+            let algorithm = match &finding.parameter {
+                Some(param) => format!("{} [{}]", finding.algorithm, param),
+                None => finding.algorithm.to_owned(),
+            };
+            let _ = writeln!(
+                out,
+                "<tr><td><code>{}:{}:{}</code></td><td><code>{}</code></td><td>{}</td>\
+<td class=\"sev sev-{}\">{}</td><td><code>{}</code></td><td>{}</td></tr>",
+                escape_html(&finding.file),
+                finding.line,
+                finding.column,
+                escape_html(finding.rule_id),
+                escape_html(&algorithm),
+                finding.severity.as_str(),
+                finding.severity.as_str(),
+                escape_html(&finding.snippet),
+                escape_html(&finding.guidance),
+            );
+            if let Some(fix) = &finding.suggested_fix {
+                let _ = writeln!(
+                    out,
+                    "<tr><td colspan=\"6\"><pre><code>{}</code></pre></td></tr>",
+                    escape_html(fix)
+                );
+            }
+        }
+        out.push_str("</tbody>\n</table>\n");
+    }
+
+    if let Some(binary) = &result.binary_path {
+        let _ = writeln!(
+            out,
+            "<h2>Source vs binary diff</h2>\n<p>Binary: <code>{}</code></p>",
+            escape_html(binary)
+        );
+        if result.binary_only_algorithms.is_empty() {
+            out.push_str("<p>No binary-only algorithms.</p>\n");
+        } else {
+            out.push_str("<ul>\n");
+            for algo in &result.binary_only_algorithms {
+                let _ = writeln!(
+                    out,
+                    "<li>In binary, not in source: <b>{}</b></li>",
+                    escape_html(algo)
+                );
+            }
+            out.push_str("</ul>\n");
+        }
+    }
+
+    let _ = write!(
+        out,
+        "<footer><p>Generated by <b>pqc-ast v{version}</b> — thank you for connecting! \
+Part of the agent-security ecosystem: \
+<a href=\"https://github.com/raghavkhandal72-coder/cybersec-agent-skills\">cybersec-agent-skills</a> · \
+<a href=\"https://github.com/raghavkhandal72-coder/agent-security-suite\">agent-security-suite</a> · \
+<a href=\"https://github.com/raghavkhandal72-coder/mcp-keepalive\">mcp-keepalive</a> · \
+<a href=\"https://github.com/raghavkhandal72-coder/pqc-ast\">pqc-ast</a>. \
+This report is self-contained (no external assets) and all scanned source text is HTML-escaped.</p></footer>\n\
+</body>\n</html>\n",
+        version = TOOL_VERSION
+    );
+    out
+}
+
 pub fn render_binary_markdown(result: &ScanResult) -> String {
     match &result.binary_path {
         None => String::new(),
@@ -524,6 +697,23 @@ mod tests {
         assert!(md.contains("# pqc-ast crypto inventory"));
         assert!(md.contains("| Quantum-vulnerable | 0 |"));
         assert!(md.contains("Quantum readiness:** 100%"));
+    }
+
+    #[test]
+    fn html_report_is_self_contained_and_escaped() {
+        let mut result = empty_result();
+        result.root = "<script>alert(1)</script>".into();
+        let html = render_html(&result);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("<style>"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("data-count=\"total\""));
+        assert!(html.contains("agent-security-suite"));
+        assert_eq!(
+            escape_html("<a href=\"x\">&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;"
+        );
     }
 
     #[test]
