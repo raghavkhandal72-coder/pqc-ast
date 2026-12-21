@@ -286,6 +286,27 @@ These are complements, not competitors: endpoint scanning sees what's
 negotiated on the wire, SBOMs see dependencies, and `pqc-ast` sees what your
 own code names. A full inventory uses all three.
 
+## 🗺️ Migration plan
+
+`pqc-ast migrate-plan .` turns a scan into a phased roadmap instead of a
+flat findings list — ordered by harvest-now-decrypt-later urgency:
+
+- **Phase 1 — Critical / key exchange:** RSA/ECDH/X25519/DH, legacy TLS,
+  and migration blockers (undersized buffers, unverified hybrid
+  combiners) → ML-KEM (FIPS 203), hybrid X25519+ML-KEM-768 first.
+- **Phase 2 — Signatures:** ECDSA/Ed25519/DSA → ML-DSA (FIPS 204),
+  SLH-DSA (FIPS 205) for conservative/long-lived roots.
+- **Phase 3 — Hashes / symmetric / hygiene:** MD5/SHA-1/DES/RC4/AES-128
+  → SHA-256+, AES-256-GCM, Argon2id for passwords.
+
+Each phase reports finding count, files touched, per-algorithm target
+(from the rule guidance) and a **heuristic effort estimate** in
+engineer-days — labelled an estimate, not a quote; real effort depends
+on protocol surface, key management, and interoperability testing.
+`--format json` for tooling, `--format markdown` for audit docs/PRs,
+`--output FILE` to write either to a file. Post-quantum/strong findings
+are counted as already-ok, never planned as work.
+
 ## 🛠️ CLI reference
 
 ```text
@@ -298,6 +319,7 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown|html] [--output FILE
                     [--inclusion-proof RELPATH] [--runtime-log FILE]
                     [--bell] [--notify-webhook URL]
 pqc-ast tui [PATH] [--include-tests]
+pqc-ast migrate-plan [PATH] [--format text|json|markdown] [--output FILE] [--include-tests]
 ```
 
 ### 🖥️ Interactive TUI
@@ -521,7 +543,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 93 tests by default, all passing
+[docs/DESIGN.md](docs/DESIGN.md). 97 tests by default, all passing
 (`cargo test`); `--features z3,zk` adds the prover/ZK test suites.
 
 ## Verify a release

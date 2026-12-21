@@ -14,6 +14,7 @@ mod diff;
 mod fix;
 mod llvm;
 mod mcp;
+mod migrate;
 mod notify;
 mod patch;
 mod prover;
@@ -67,6 +68,37 @@ enum Command {
     /// 30-second demo: scan a bundled vulnerable sample (written to a
     /// temp dir) and print findings + migration snippets. Exit 0.
     Demo,
+    /// Phased PQC migration roadmap from a scan: Phase 1 critical/key
+    /// exchange, Phase 2 signatures, Phase 3 hashes/symmetric, with
+    /// per-phase counts, files touched, target algorithms, and a
+    /// labelled heuristic effort estimate.
+    MigratePlan(MigratePlanArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct MigratePlanArgs {
+    /// File or directory to scan.
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    /// Plan format.
+    #[arg(long, value_enum, default_value_t = PlanFormat::Text)]
+    format: PlanFormat,
+
+    /// Write the plan to this file instead of stdout.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+
+    /// Also scan test files and test directories (skipped by default).
+    #[arg(long)]
+    include_tests: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum PlanFormat {
+    Text,
+    Json,
+    Markdown,
 }
 
 #[derive(Debug, clap::Args)]
@@ -479,6 +511,37 @@ fn run(args: ScanArgs) -> Result<ExitCode> {
     })
 }
 
+fn migrate_plan(args: MigratePlanArgs) -> Result<ExitCode> {
+    let result = scanner::scan(
+        &args.path,
+        ScanOptions {
+            include_tests: args.include_tests,
+            excludes: Vec::new(),
+            suggest_fix: false,
+        },
+    )?;
+    let plan = migrate::build_plan(&result);
+    let rendered = match args.format {
+        PlanFormat::Text => migrate::render_text(&plan),
+        PlanFormat::Json => migrate::render_json(&plan),
+        PlanFormat::Markdown => migrate::render_markdown(&plan),
+    };
+    match &args.output {
+        Some(path) => {
+            fs::write(path, rendered)
+                .with_context(|| format!("failed to write plan to {}", path.display()))?;
+            eprintln!(
+                "pqc-ast: migration plan ({} actionable findings, ~{:.1} days estimate) written to {}",
+                plan.actionable_findings,
+                plan.total_effort_days_estimate,
+                path.display()
+            );
+        }
+        None => println!("{rendered}"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("completions") {
         use clap::CommandFactory;
@@ -508,6 +571,15 @@ fn main() -> ExitCode {
     }
     if matches!(cli.command, Some(Command::Demo)) {
         return match demo() {
+            Ok(code) => code,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    if let Some(Command::MigratePlan(args)) = cli.command {
+        return match migrate_plan(args) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("error: {err:#}");

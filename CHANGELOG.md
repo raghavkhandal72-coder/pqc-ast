@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — phased migration plan
+- `pqc-ast migrate-plan [PATH] [--format text|json|markdown]
+  [--output FILE]`: scans, then groups quantum-vulnerable/weak
+  findings into a phased roadmap — Phase 1 critical/key exchange
+  (ML-KEM/hybrid), Phase 2 signatures (ML-DSA/SLH-DSA), Phase 3
+  hashes/symmetric/hygiene — with per-phase finding counts, files
+  touched, target algorithms derived from rule guidance, and a
+  heuristic effort estimate in engineer-days (labelled an estimate,
+  not a quote). Post-quantum/strong findings count as already-ok.
+
 ### Added — self-contained HTML report
 - `pqc-ast scan --format html [--output report.html]`: one-file HTML
   report with inline CSS (no external assets/scripts), severity
