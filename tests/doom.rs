@@ -82,9 +82,16 @@ fn doom_json_clock_categories_and_badge() {
 #[test]
 fn doom_badge_escapes_hostile_file_names() {
     let dir = temp_dir();
-    // Scanned file names are untrusted input to the badge.
+    // Scanned file names are untrusted input to the badge. `<`/`>` are
+    // illegal in Windows file names, so there the hostile name carries
+    // only `&` (still escaped end-to-end); `<>&"'` escaping itself is
+    // covered platform-independently by the `escape_svg` unit test.
+    #[cfg(windows)]
+    let (name, escaped) = ("a&b.py", "a&amp;b.py");
+    #[cfg(not(windows))]
+    let (name, escaped) = ("a&<b>.py", "a&amp;&lt;b&gt;.py");
     std::fs::write(
-        dir.join("a&<b>.py"),
+        dir.join(name),
         "from Crypto.PublicKey import RSA\nkey = RSA.generate(2048)\n",
     )
     .unwrap();
@@ -92,8 +99,8 @@ fn doom_badge_escapes_hostile_file_names() {
     let (code, _, stderr) = run(&dir, &["--badge", badge.to_str().unwrap()]);
     assert_eq!(code, 0, "{stderr}");
     let svg = std::fs::read_to_string(&badge).unwrap();
-    assert!(svg.contains("a&amp;&lt;b&gt;.py"), "{svg}");
-    assert!(!svg.contains("a&<b>"), "{svg}");
+    assert!(svg.contains(escaped), "{svg}");
+    assert!(!svg.contains(name), "{svg}");
 }
 
 #[test]
