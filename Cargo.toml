@@ -34,7 +34,7 @@ ark-relations = { version = "0.5", optional = true }
 ark-serialize = { version = "0.5", optional = true }
 ark-snark = { version = "0.5", optional = true }
 ark-std = { version = "0.5", optional = true }
-rand = { version = "0.8", optional = true }
+rand = { version = "0.10", optional = true }
 tree-sitter = "0.27"
 tree-sitter-c = "0.24.2"
 tree-sitter-c-sharp = "0.25.0"
