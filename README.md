@@ -307,6 +307,49 @@ on protocol surface, key management, and interoperability testing.
 `--output FILE` to write either to a file. Post-quantum/strong findings
 are counted as already-ok, never planned as work.
 
+## ⏰ Quantum Doomsday Clock
+
+`pqc-ast doom . --badge badge.svg` answers the question every
+developer actually asks — *how long have I got?* — with a brutally
+shareable number and an SVG badge for your README:
+
+```text
+⏰ Quantum Doomsday Clock — . (1 files scanned)
+💀 This repo's crypto risk window opens in ~4-10 years (heuristic estimate, not a prediction).
+   Earliest-breaking file: app.py:1 (RSA, critical, ~4-10y estimate)
+Badge: crypto risk: ~4-10y (estimate)
+```
+
+Findings are grouped into documented heuristic risk windows
+(years from the scan date):
+
+| Window | Category | Why |
+|---|---|---|
+| **now** | Already at risk | MD5/SHA-1/DES/RC4/ECB, legacy TLS, deterministic seeds — broken classically, no quantum computer needed |
+| **~4–10y** | Key establishment | RSA/ECDH/X25519/DH: harvest-now-decrypt-later makes recorded traffic retroactively readable |
+| **~6–12y** | Signatures | ECDSA/Ed25519/DSA: forgeable only once a CRQC exists; long-lived roots move first |
+| **~10–20y** | Margin / hygiene | AES-128-class margins (Grover halves, doesn't break) and migration blockers |
+
+The badge is self-contained SVG (no external assets, no scripts,
+all scanned text escaped), coloured by risk — red ticking, dark
+red already-weak, green when nothing actionable is found
+(`crypto risk: none found`). `--format json` gives the clock,
+per-category windows, and earliest-breaking file for tooling;
+badge writes go to stderr so JSON stdout stays pure.
+
+**Honest limits:** these ranges are a *planning heuristic*
+anchored conceptually in NIST's PQC transition guidance (IR 8547
+draft: deprecate quantum-vulnerable algorithms after 2030,
+disallow after 2035) — **not a prediction** of when a
+cryptographically relevant quantum computer arrives, and no exact
+doomsday date is claimed. Anyone quoting a single year is
+guessing; use the clock to prioritise migration (see
+`migrate-plan`), not to schedule it to the last year. The clock
+only sees what the scanner sees: identifier-matched findings in
+scanned files, not protocol negotiation, key sizes in config, or
+data-retention lifetime — the last of which is what really sets
+your harvest-now-decrypt-later deadline.
+
 ## 🛠️ CLI reference
 
 ```text
@@ -320,6 +363,7 @@ pqc-ast scan [PATH] [--format text|json|sarif|cbom|markdown|html] [--output FILE
                     [--bell] [--notify-webhook URL]
 pqc-ast tui [PATH] [--include-tests]
 pqc-ast migrate-plan [PATH] [--format text|json|markdown] [--output FILE] [--include-tests]
+pqc-ast doom [PATH] [--format text|json] [--badge badge.svg] [--include-tests]
 ```
 
 ### 🖥️ Interactive TUI
@@ -543,7 +587,7 @@ Claude Desktop / Cursor (`mcpServers` config):
 
 `pqc_scan` takes `{path, format?, fail_on?}` and returns the report
 (JSON by default) as text content. Design and honest limits:
-[docs/DESIGN.md](docs/DESIGN.md). 97 tests by default, all passing
+[docs/DESIGN.md](docs/DESIGN.md). 105 tests by default, all passing
 (`cargo test`); `--features z3,zk` adds the prover/ZK test suites.
 
 ## Verify a release

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Quantum Doomsday Clock
+- `pqc-ast doom [PATH] [--format text|json] [--badge badge.svg]`:
+  heuristic years-until-risk window per finding category (already
+  at risk now / key establishment ~4–10y / signatures ~6–12y /
+  margin ~10–20y), the earliest-breaking file, and a self-contained
+  SVG README badge (`crypto risk: ~4-10y (estimate)`, coloured by
+  risk, all scanned text escaped). Ranges are a planning estimate
+  anchored in NIST PQC transition guidance (IR 8547 draft) — not a
+  prediction, and no exact doomsday date is claimed.
+
 ### Added — phased migration plan
 - `pqc-ast migrate-plan [PATH] [--format text|json|markdown]
   [--output FILE]`: scans, then groups quantum-vulnerable/weak

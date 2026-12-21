@@ -11,6 +11,7 @@ mod attest;
 mod baseline;
 mod binary;
 mod diff;
+mod doom;
 mod fix;
 mod llvm;
 mod mcp;
@@ -73,6 +74,38 @@ enum Command {
     /// per-phase counts, files touched, target algorithms, and a
     /// labelled heuristic effort estimate.
     MigratePlan(MigratePlanArgs),
+    /// Quantum Doomsday Clock: heuristic years-until-risk window per
+    /// finding category, the earliest-breaking file, and an optional
+    /// self-contained SVG badge for your README. Ranges are a
+    /// planning estimate anchored in NIST PQC transition guidance —
+    /// not a prediction, and no exact doomsday date is claimed.
+    Doom(DoomArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct DoomArgs {
+    /// File or directory to scan.
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    /// Clock report format.
+    #[arg(long, value_enum, default_value_t = DoomFormat::Text)]
+    format: DoomFormat,
+
+    /// Also write a self-contained SVG badge (e.g. badge.svg) whose
+    /// colour encodes the risk level: `crypto risk: ~4-10y (estimate)`.
+    #[arg(long)]
+    badge: Option<PathBuf>,
+
+    /// Also scan test files and test directories (skipped by default).
+    #[arg(long)]
+    include_tests: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum DoomFormat {
+    Text,
+    Json,
 }
 
 #[derive(Debug, clap::Args)]
@@ -542,6 +575,34 @@ fn migrate_plan(args: MigratePlanArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn doom_clock(args: DoomArgs) -> Result<ExitCode> {
+    let result = scanner::scan(
+        &args.path,
+        ScanOptions {
+            include_tests: args.include_tests,
+            excludes: Vec::new(),
+            suggest_fix: false,
+        },
+    )?;
+    let report = doom::build_report(&result);
+    if let Some(path) = &args.badge {
+        fs::write(path, doom::render_badge(&report))
+            .with_context(|| format!("failed to write badge to {}", path.display()))?;
+        // stderr, so --format json stdout stays machine-pure.
+        eprintln!(
+            "pqc-ast: doom badge (crypto risk: {}) written to {}",
+            report.clock.label,
+            path.display()
+        );
+    }
+    match args.format {
+        DoomFormat::Text => print!("{}", doom::render_text(&report)),
+        DoomFormat::Json => println!("{}", doom::render_json(&report)),
+    }
+    // A report, not a gate: exit 0 unless the scan itself failed.
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("completions") {
         use clap::CommandFactory;
@@ -580,6 +641,15 @@ fn main() -> ExitCode {
     }
     if let Some(Command::MigratePlan(args)) = cli.command {
         return match migrate_plan(args) {
+            Ok(code) => code,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    if let Some(Command::Doom(args)) = cli.command {
+        return match doom_clock(args) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("error: {err:#}");
