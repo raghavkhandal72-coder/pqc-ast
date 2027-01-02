@@ -5,7 +5,7 @@
 # digests are the multi-arch manifest-index digests fetched from
 # registry-1.docker.io on 2026-12-21. Refresh tag+digest together
 # (Dependabot docker ecosystem can propose digest updates).
-FROM rust:1-slim@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS builder
+FROM rust:1-slim@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS builder
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked
